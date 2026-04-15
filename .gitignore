@@ -1,0 +1,57 @@
+# ------------------------------
+# Workspace / local tooling
+# ------------------------------
+.codex/
+.agents/
+
+# ------------------------------
+# OS / editor noise
+# ------------------------------
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# ------------------------------
+# Python / backend
+# ------------------------------
+backend/.venv/
+backend/.env
+backend/.env.*
+!backend/.env.example
+backend/data/
+backend/__pycache__/
+backend/**/*.py[cod]
+backend/.pytest_cache/
+backend/.mypy_cache/
+backend/.ruff_cache/
+backend/.coverage
+backend/coverage.xml
+backend/htmlcov/
+
+# ------------------------------
+# Node / frontend
+# ------------------------------
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/.cache/
+frontend/.eslintcache
+frontend/coverage/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ------------------------------
+# Build artifacts / archives
+# ------------------------------
+*.log
+*.tmp
+*.temp
+*.bak
+*.pid

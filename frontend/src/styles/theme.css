@@ -1,0 +1,12 @@
+:root {
+  --illustration-bg-1: #fff5ec;
+  --illustration-bg-2: #eef7ff;
+  --illustration-accent: #ff8a65;
+}
+
+body {
+  background:
+    radial-gradient(circle at 18% 10%, rgba(255, 198, 171, 0.4), transparent 36%),
+    radial-gradient(circle at 82% 8%, rgba(189, 224, 255, 0.4), transparent 32%),
+    linear-gradient(180deg, var(--illustration-bg-1), var(--illustration-bg-2));
+}
