@@ -7,6 +7,8 @@ from .database import probe_database
 from .extensions import db, migrate
 from .modules.config_management import config_management_bp
 from .modules.config_management import models as _config_models  # noqa: F401
+from .modules.project_management import project_management_bp
+from .modules.project_management import models as _project_models  # noqa: F401
 
 
 def create_app(config_overrides: dict[str, object] | None = None) -> Flask:
@@ -16,6 +18,7 @@ def create_app(config_overrides: dict[str, object] | None = None) -> Flask:
     db.init_app(app)
     migrate.init_app(app, db)
     app.register_blueprint(config_management_bp)
+    app.register_blueprint(project_management_bp)
 
     @app.get("/api/health")
     def health() -> tuple[object, int]:

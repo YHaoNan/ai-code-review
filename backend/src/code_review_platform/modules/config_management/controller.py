@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from sqlalchemy.exc import IntegrityError
 
 from .service import (
@@ -23,13 +23,18 @@ def _ok(payload: object, status: int = 200):
 
 def _handle_service_error(exc: Exception):
     if isinstance(exc, ValidationError):
+        current_app.logger.warning("Config management validation error: %s", str(exc))
         return _ok({"error": str(exc)}, 400)
     if isinstance(exc, NotFoundError):
+        current_app.logger.warning("Config management not found: %s", str(exc))
         return _ok({"error": str(exc)}, 404)
     if isinstance(exc, ConflictError):
+        current_app.logger.warning("Config management conflict: %s", str(exc))
         return _ok({"error": str(exc)}, 409)
     if isinstance(exc, IntegrityError):
+        current_app.logger.warning("Config management integrity error: %s", str(exc))
         return _ok({"error": "duplicate or invalid relation"}, 400)
+    current_app.logger.exception("Unhandled config management error")
     raise exc
 
 
