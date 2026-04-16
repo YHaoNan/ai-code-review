@@ -41,6 +41,12 @@ def load_settings(overrides: dict[str, object] | None = None) -> dict[str, objec
             "pool_size": int(os.getenv("DB_POOL_SIZE", "5")),
             "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", "10")),
         },
+        "GITLAB_WEBHOOK_TOKEN": os.getenv("GITLAB_WEBHOOK_TOKEN", ""),
+        "GITLAB_ACCESS_TOKEN": os.getenv("GITLAB_ACCESS_TOKEN", ""),
+        "GITLAB_API_BASE_URL": os.getenv("GITLAB_API_BASE_URL", "https://gitlab.com/api/v4"),
+        "REVIEW_TASK_POLLING_ENABLED": os.getenv("REVIEW_TASK_POLLING_ENABLED", "false").lower() == "true",
+        "REVIEW_TASK_POLL_INTERVAL_SECONDS": float(os.getenv("REVIEW_TASK_POLL_INTERVAL_SECONDS", "1")),
+        "REVIEW_TASK_POLL_BATCH_SIZE": int(os.getenv("REVIEW_TASK_POLL_BATCH_SIZE", "20")),
     }
 
     if overrides:
