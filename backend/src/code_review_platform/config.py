@@ -6,6 +6,20 @@ from urllib.parse import quote_plus
 from dotenv import load_dotenv
 
 
+def _read_positive_int(name: str, default: str) -> int:
+    value = int(os.getenv(name, default))
+    if value <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
+
+
+def _read_ratio(name: str, default: str) -> float:
+    value = float(os.getenv(name, default))
+    if value <= 0 or value > 1:
+        raise ValueError(f"{name} must be in (0,1]")
+    return value
+
+
 def build_mysql_url() -> str:
     db_host = os.getenv("DB_HOST", "127.0.0.1")
     db_port = os.getenv("DB_PORT", "3306")
@@ -24,8 +38,9 @@ def load_settings(overrides: dict[str, object] | None = None) -> dict[str, objec
 
     settings: dict[str, object] = {
         "APP_ENV": os.getenv("APP_ENV", "development"),
-        "APP_HOST": os.getenv("APP_HOST", "127.0.0.1"),
+        "APP_HOST": os.getenv("APP_HOST", "0.0.0.0"),
         "APP_PORT": int(os.getenv("APP_PORT", "5000")),
+        "LOG_LEVEL": os.getenv("LOG_LEVEL", "INFO"),
         "DB_HOST": os.getenv("DB_HOST", "127.0.0.1"),
         "DB_PORT": int(os.getenv("DB_PORT", "3306")),
         "DB_USER": os.getenv("DB_USER", "<user>"),
@@ -46,7 +61,17 @@ def load_settings(overrides: dict[str, object] | None = None) -> dict[str, objec
         "GITLAB_API_BASE_URL": os.getenv("GITLAB_API_BASE_URL", "https://gitlab.com/api/v4"),
         "REVIEW_TASK_POLLING_ENABLED": os.getenv("REVIEW_TASK_POLLING_ENABLED", "false").lower() == "true",
         "REVIEW_TASK_POLL_INTERVAL_SECONDS": float(os.getenv("REVIEW_TASK_POLL_INTERVAL_SECONDS", "1")),
-        "REVIEW_TASK_POLL_BATCH_SIZE": int(os.getenv("REVIEW_TASK_POLL_BATCH_SIZE", "20")),
+        "REVIEW_TASK_POLL_BATCH_SIZE": _read_positive_int("REVIEW_TASK_POLL_BATCH_SIZE", "20"),
+        "MAX_FILE_ISSUE": _read_positive_int("MAX_FILE_ISSUE", "10"),
+        "MAX_PR_ISSUE": _read_positive_int("MAX_PR_ISSUE", "200"),
+        "MAX_FILE_SLICE": _read_positive_int("MAX_FILE_SLICE", "4"),
+        "MODEL_CONTEXT_SAFE_RATIO": _read_ratio("MODEL_CONTEXT_SAFE_RATIO", "0.8"),
+        "MAX_CONCURRENT_JOB": _read_positive_int("MAX_CONCURRENT_JOB", "5"),
+        "MAX_CONCURRENT_REVIEW": _read_positive_int("MAX_CONCURRENT_REVIEW", "10"),
+        "REVIEW_MODEL_BASE_URL": os.getenv("REVIEW_MODEL_BASE_URL", "https://api.openai.com/v1"),
+        "REVIEW_MODEL_API_KEY": os.getenv("REVIEW_MODEL_API_KEY", ""),
+        "REVIEW_MODEL_NAME": os.getenv("REVIEW_MODEL_NAME", "gpt-4o-mini"),
+        "REVIEW_MODEL_MAX_CONTEXT_TOKENS": _read_positive_int("REVIEW_MODEL_MAX_CONTEXT_TOKENS", "128000"),
     }
 
     if overrides:

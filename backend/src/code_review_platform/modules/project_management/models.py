@@ -24,6 +24,8 @@ class Project(TimestampMixin, db.Model):
     name = db.Column(db.String(100), nullable=False)
     description = db.Column(db.Text, nullable=True)
     repo_url = db.Column(db.String(500), nullable=False)
+    target_branches = db.Column(db.String(1000), nullable=False, default="")
+    file_exclude_patterns = db.Column(db.Text, nullable=False, default="")
     repo_provider = db.Column(db.String(32), nullable=False, default="GITLAB")
     deleted_at = db.Column(db.DateTime, nullable=True)
 

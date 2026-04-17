@@ -5,24 +5,45 @@ from flask import Flask, jsonify
 from .config import load_settings
 from .database import probe_database
 from .extensions import db, migrate
+from .logging_setup import configure_logging
 from .modules.config_management import config_management_bp
 from .modules.config_management import models as _config_models  # noqa: F401
 from .modules.gitlab_connector import gitlab_connector_bp
-from .modules.gitlab_connector import models as _gitlab_models  # noqa: F401
-from .modules.gitlab_connector.executor import start_polling_if_enabled
+from .modules.gitlab_connector.service import GitLabConnector
 from .modules.project_management import project_management_bp
 from .modules.project_management import models as _project_models  # noqa: F401
+from .modules.review_system import models as _review_models  # noqa: F401
+from .modules.review_system.contracts import ConnectorRegistry
+from .modules.review_system.executor import start_polling_if_enabled
 
 
 def create_app(config_overrides: dict[str, object] | None = None) -> Flask:
     app = Flask(__name__)
     settings = load_settings(config_overrides)
+    configure_logging(settings)
     app.config.update(settings)
+
+    app.logger.info(
+        "application bootstrapping",
+        extra={
+            "app_env": app.config.get("APP_ENV"),
+            "app_host": app.config.get("APP_HOST"),
+            "app_port": app.config.get("APP_PORT"),
+        },
+    )
+
     db.init_app(app)
     migrate.init_app(app, db)
     app.register_blueprint(config_management_bp)
     app.register_blueprint(gitlab_connector_bp)
     app.register_blueprint(project_management_bp)
+    ConnectorRegistry.register(
+        "gitlab",
+        lambda: GitLabConnector(
+            api_base_url=str(app.config.get("GITLAB_API_BASE_URL", "https://gitlab.com/api/v4")),
+            access_token=str(app.config.get("GITLAB_ACCESS_TOKEN", "")),
+        ),
+    )
     start_polling_if_enabled(app)
 
     @app.get("/api/health")
@@ -40,4 +61,5 @@ def create_app(config_overrides: dict[str, object] | None = None) -> Flask:
             status_code,
         )
 
+    app.logger.info("application started")
     return app

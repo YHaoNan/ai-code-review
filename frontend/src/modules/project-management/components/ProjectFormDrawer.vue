@@ -13,6 +13,17 @@
       <a-form-item label="仓库地址" required>
         <a-input v-model:value="localModel.repoUrl" />
       </a-form-item>
+      <a-form-item label="目标分支（可动态创建）">
+        <a-select
+          v-model:value="localModel.targetBranches"
+          mode="tags"
+          :options="targetBranchOptions"
+          placeholder="输入后回车创建分支名"
+        />
+      </a-form-item>
+      <a-form-item label="文件排除规则（正则，一行一个）">
+        <a-textarea v-model:value="fileExcludePatternsText" :rows="4" />
+      </a-form-item>
       <a-form-item label="项目描述">
         <a-textarea v-model:value="localModel.description" :rows="3" />
       </a-form-item>
@@ -127,6 +138,8 @@ interface EditableProjectModel {
   name: string;
   description: string;
   repoUrl: string;
+  targetBranches: string[];
+  fileExcludePatterns: string[];
   tagNames: string[];
   ruleIds: number[];
   issueCategoryPrompts: EditablePromptIssue[];
@@ -151,6 +164,8 @@ const localModel = reactive<EditableProjectModel>({
   name: "",
   description: "",
   repoUrl: "",
+  targetBranches: [],
+  fileExcludePatterns: [],
   tagNames: [],
   ruleIds: [],
   issueCategoryPrompts: [],
@@ -158,6 +173,7 @@ const localModel = reactive<EditableProjectModel>({
 });
 const rulePickerOpen = ref(false);
 const selectedRuleToAdd = ref<number | undefined>(undefined);
+const fileExcludePatternsText = ref("");
 
 watch(
   () => props.modelValue,
@@ -166,10 +182,13 @@ watch(
     localModel.name = value.name;
     localModel.description = value.description;
     localModel.repoUrl = value.repoUrl;
+    localModel.targetBranches = [...value.targetBranches];
+    localModel.fileExcludePatterns = [...value.fileExcludePatterns];
     localModel.tagNames = [...value.tagNames];
     localModel.ruleIds = [...value.ruleIds];
     localModel.issueCategoryPrompts = value.issueCategoryPrompts.map((item) => ({ ...item }));
     localModel.severityLevelPrompts = value.severityLevelPrompts.map((item) => ({ ...item }));
+    fileExcludePatternsText.value = localModel.fileExcludePatterns.join("\n");
   },
   { immediate: true, deep: true }
 );
@@ -193,12 +212,23 @@ const tagOptions = computed(() =>
     value: item
   }))
 );
+const targetBranchOptions = computed(() =>
+  localModel.targetBranches.map((item) => ({
+    label: item,
+    value: item
+  }))
+);
 
 const onSubmit = () => {
   emit("save", {
     name: localModel.name,
     description: localModel.description,
     repoUrl: localModel.repoUrl,
+    targetBranches: [...localModel.targetBranches],
+    fileExcludePatterns: fileExcludePatternsText.value
+      .split("\n")
+      .map((item) => item.trim())
+      .filter(Boolean),
     tagNames: [...localModel.tagNames],
     ruleIds: [...localModel.ruleIds],
     issueCategoryPrompts: localModel.issueCategoryPrompts.map((item) => ({

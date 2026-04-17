@@ -23,7 +23,8 @@
       :page-size="listState.pageSize"
       :total="listState.total"
       @detail="openDetail"
-      @detail-pr="openDetailPr"
+      @open-pr="openPrDrawer"
+      @open-issue="openIssueDrawer"
       @edit="openEdit"
       @delete="onDelete"
       @page-change="onPageChange"
@@ -33,16 +34,42 @@
       :open="detailState.open"
       :loading="detailState.loading"
       :detail="detailState.detail"
-      :active-tab="detailState.activeTab"
-      :pr-loading="prState.loading"
-      :pr-items="prState.items"
-      :pr-total="prState.total"
-      :pr-page="prState.page"
-      :pr-page-size="prState.pageSize"
       @close="closeDetail"
       @edit="openEditFromDetail"
-      @tab-change="onDetailTabChange"
-      @pr-page-change="loadPrs"
+    />
+
+    <ProjectPrDrawer
+      :open="prDrawerState.open"
+      :loading="prDrawerState.loading"
+      :items="prDrawerState.items"
+      :total="prDrawerState.total"
+      :page="prDrawerState.page"
+      :page-size="prDrawerState.pageSize"
+      :filters="prDrawerState.filters"
+      @close="closePrDrawer"
+      @page-change="loadPrDrawer"
+      @filters-change="onPrFiltersChange"
+      @search="onPrSearch"
+      @reset="onPrReset"
+      @open-issues="openIssueDrawerByPr"
+    />
+
+    <ProjectIssueDrawer
+      :open="issueDrawerState.open"
+      :loading="issueDrawerState.loading"
+      :items="issueDrawerState.items"
+      :total="issueDrawerState.total"
+      :page="issueDrawerState.page"
+      :page-size="issueDrawerState.pageSize"
+      :filters="issueDrawerState.filters"
+      :prs="issueDrawerState.prOptions"
+      :categories="newFormInit.issueCategories"
+      :severities="newFormInit.severityLevels"
+      @close="closeIssueDrawer"
+      @page-change="loadIssueDrawer"
+      @filters-change="onIssueFiltersChange"
+      @search="onIssueSearch"
+      @reset="onIssueReset"
     />
 
     <ProjectFormDrawer
@@ -66,13 +93,16 @@ import {
   type NewFormInit,
   type ProjectDetail,
   type ProjectFormPayload,
+  type ProjectIssueItem,
   type ProjectListItem,
   type ProjectPrItem,
   type RuleItem
 } from "../api/projectManagementApi";
 import ProjectDetailDrawer from "../components/ProjectDetailDrawer.vue";
 import ProjectFormDrawer from "../components/ProjectFormDrawer.vue";
+import ProjectIssueDrawer from "../components/ProjectIssueDrawer.vue";
 import ProjectListTable from "../components/ProjectListTable.vue";
+import ProjectPrDrawer from "../components/ProjectPrDrawer.vue";
 import ProjectQueryBar from "../components/ProjectQueryBar.vue";
 
 interface EditablePromptIssue {
@@ -94,6 +124,8 @@ interface EditableProjectModel {
   name: string;
   description: string;
   repoUrl: string;
+  targetBranches: string[];
+  fileExcludePatterns: string[];
   tagNames: string[];
   ruleIds: number[];
   issueCategoryPrompts: EditablePromptIssue[];
@@ -104,6 +136,11 @@ const rules = reactive<RuleItem[]>([]);
 const filters = reactive({
   name: "",
   tagIds: [] as number[]
+});
+
+const newFormInit = reactive<NewFormInit>({
+  issueCategories: [],
+  severityLevels: []
 });
 
 const listState = reactive({
@@ -117,7 +154,6 @@ const listState = reactive({
 const detailState = reactive({
   open: false,
   loading: false,
-  activeTab: "detail" as "detail" | "pr",
   detail: null as ProjectDetail | null
 });
 
@@ -129,6 +165,8 @@ const formState = reactive({
     name: "",
     description: "",
     repoUrl: "",
+    targetBranches: [],
+    fileExcludePatterns: [],
     tagNames: [],
     ruleIds: [],
     issueCategoryPrompts: [],
@@ -136,13 +174,27 @@ const formState = reactive({
   } as EditableProjectModel
 });
 
-const prState = reactive({
+const prDrawerState = reactive({
+  open: false,
   loading: false,
   projectId: 0,
   page: 1,
   pageSize: 20,
   total: 0,
-  items: [] as ProjectPrItem[]
+  items: [] as ProjectPrItem[],
+  filters: { status: "", keyword: "" }
+});
+
+const issueDrawerState = reactive({
+  open: false,
+  loading: false,
+  projectId: 0,
+  page: 1,
+  pageSize: 20,
+  total: 0,
+  items: [] as ProjectIssueItem[],
+  filters: { prId: undefined as number | undefined, categoryId: undefined as number | undefined, severityId: undefined as number | undefined },
+  prOptions: [] as ProjectPrItem[]
 });
 
 const tagOptions = computed(() => {
@@ -157,6 +209,8 @@ const toEditableModelFromInit = (init: NewFormInit): EditableProjectModel => ({
   name: "",
   description: "",
   repoUrl: "",
+  targetBranches: [],
+  fileExcludePatterns: [],
   tagNames: [],
   ruleIds: [],
   issueCategoryPrompts: init.issueCategories.map((item) => ({ ...item })),
@@ -168,6 +222,8 @@ const toEditableModelFromDetail = (detail: ProjectDetail): EditableProjectModel 
   name: detail.name,
   description: detail.description,
   repoUrl: detail.repoUrl,
+  targetBranches: detail.targetBranches || [],
+  fileExcludePatterns: detail.fileExcludePatterns || [],
   tagNames: detail.tags.map((item) => item.name),
   ruleIds: detail.rules.map((item) => item.id),
   issueCategoryPrompts: detail.issueCategoryPrompts.map((item) => ({ ...item })),
@@ -177,6 +233,12 @@ const toEditableModelFromDetail = (detail: ProjectDetail): EditableProjectModel 
 const loadRules = async () => {
   const rows = await projectManagementApi.listRules();
   rules.splice(0, rules.length, ...rows);
+};
+
+const loadNewFormInit = async () => {
+  const data = await projectManagementApi.getNewFormInit();
+  newFormInit.issueCategories = data.issueCategories;
+  newFormInit.severityLevels = data.severityLevels;
 };
 
 const loadList = async () => {
@@ -197,7 +259,6 @@ const loadList = async () => {
 };
 
 const refreshListAfterMutation = async () => {
-  // 统一约束：发生状态变更后必须刷新列表
   await loadList();
 };
 
@@ -210,26 +271,60 @@ const loadDetail = async (projectId: number) => {
   }
 };
 
-const loadPrs = async (page: number, pageSize: number) => {
-  if (!prState.projectId) {
+const loadPrDrawer = async (page: number, pageSize: number) => {
+  if (!prDrawerState.projectId) {
     return;
   }
-  prState.loading = true;
+  prDrawerState.loading = true;
   try {
-    prState.page = page;
-    prState.pageSize = pageSize;
-    const data = await projectManagementApi.listProjectPrs(prState.projectId, page, pageSize);
-    prState.total = data.total;
-    prState.items = data.items;
+    prDrawerState.page = page;
+    prDrawerState.pageSize = pageSize;
+    const data = await projectManagementApi.listProjectPrs(prDrawerState.projectId, {
+      page,
+      pageSize,
+      status: prDrawerState.filters.status || undefined,
+      keyword: prDrawerState.filters.keyword || undefined
+    });
+    prDrawerState.total = data.total;
+    prDrawerState.items = data.items;
   } finally {
-    prState.loading = false;
+    prDrawerState.loading = false;
+  }
+};
+
+const loadIssuePrOptions = async (projectId: number) => {
+  const data = await projectManagementApi.listProjectPrs(projectId, {
+    page: 1,
+    pageSize: 100
+  });
+  issueDrawerState.prOptions = data.items;
+};
+
+const loadIssueDrawer = async (page: number, pageSize: number) => {
+  if (!issueDrawerState.projectId) {
+    return;
+  }
+  issueDrawerState.loading = true;
+  try {
+    issueDrawerState.page = page;
+    issueDrawerState.pageSize = pageSize;
+    const data = await projectManagementApi.listProjectIssues(issueDrawerState.projectId, {
+      page,
+      pageSize,
+      prId: issueDrawerState.filters.prId,
+      categoryId: issueDrawerState.filters.categoryId,
+      severityId: issueDrawerState.filters.severityId
+    });
+    issueDrawerState.total = data.total;
+    issueDrawerState.items = data.items;
+  } finally {
+    issueDrawerState.loading = false;
   }
 };
 
 const openCreate = async () => {
-  const init = await projectManagementApi.getNewFormInit();
   formState.mode = "create";
-  formState.model = toEditableModelFromInit(init);
+  formState.model = toEditableModelFromInit(newFormInit);
   formState.open = true;
 };
 
@@ -241,39 +336,81 @@ const openEdit = async (projectId: number) => {
 };
 
 const openDetail = async (projectId: number) => {
-  detailState.activeTab = "detail";
   detailState.open = true;
-  prState.items = [];
-  prState.total = 0;
-  prState.projectId = projectId;
   await loadDetail(projectId);
-};
-
-const openDetailPr = async (projectId: number) => {
-  detailState.activeTab = "pr";
-  detailState.open = true;
-  prState.items = [];
-  prState.total = 0;
-  prState.projectId = projectId;
-  prState.page = 1;
-  prState.pageSize = 20;
-  await Promise.all([loadDetail(projectId), loadPrs(prState.page, prState.pageSize)]);
 };
 
 const closeDetail = () => {
   detailState.open = false;
 };
 
-const onDetailTabChange = async (tab: "detail" | "pr") => {
-  detailState.activeTab = tab;
-  if (tab === "pr" && detailState.detail?.id) {
-    prState.projectId = detailState.detail.id;
-    if (prState.items.length === 0) {
-      prState.page = 1;
-      prState.pageSize = 20;
-      await loadPrs(prState.page, prState.pageSize);
-    }
-  }
+const openPrDrawer = async (projectId: number) => {
+  prDrawerState.open = true;
+  prDrawerState.projectId = projectId;
+  prDrawerState.page = 1;
+  prDrawerState.pageSize = 20;
+  prDrawerState.filters = { status: "", keyword: "" };
+  await loadPrDrawer(prDrawerState.page, prDrawerState.pageSize);
+};
+
+const closePrDrawer = () => {
+  prDrawerState.open = false;
+};
+
+const onPrFiltersChange = (nextFilters: { status: string; keyword: string }) => {
+  prDrawerState.filters = nextFilters;
+};
+
+const onPrSearch = async () => {
+  prDrawerState.page = 1;
+  await loadPrDrawer(prDrawerState.page, prDrawerState.pageSize);
+};
+
+const onPrReset = async () => {
+  prDrawerState.filters = { status: "", keyword: "" };
+  prDrawerState.page = 1;
+  await loadPrDrawer(prDrawerState.page, prDrawerState.pageSize);
+};
+
+const openIssueDrawer = async (projectId: number) => {
+  issueDrawerState.open = true;
+  issueDrawerState.projectId = projectId;
+  issueDrawerState.page = 1;
+  issueDrawerState.pageSize = 20;
+  issueDrawerState.filters = { prId: undefined, categoryId: undefined, severityId: undefined };
+  await Promise.all([loadIssuePrOptions(projectId), loadIssueDrawer(1, 20)]);
+};
+
+const openIssueDrawerByPr = async (record: ProjectPrItem) => {
+  issueDrawerState.open = true;
+  issueDrawerState.projectId = prDrawerState.projectId;
+  issueDrawerState.page = 1;
+  issueDrawerState.pageSize = 20;
+  issueDrawerState.filters = {
+    prId: record.id,
+    categoryId: undefined,
+    severityId: undefined
+  };
+  await Promise.all([loadIssuePrOptions(issueDrawerState.projectId), loadIssueDrawer(1, 20)]);
+};
+
+const closeIssueDrawer = () => {
+  issueDrawerState.open = false;
+};
+
+const onIssueFiltersChange = (nextFilters: { prId?: number; categoryId?: number; severityId?: number }) => {
+  issueDrawerState.filters = nextFilters;
+};
+
+const onIssueSearch = async () => {
+  issueDrawerState.page = 1;
+  await loadIssueDrawer(issueDrawerState.page, issueDrawerState.pageSize);
+};
+
+const onIssueReset = async () => {
+  issueDrawerState.filters = { prId: undefined, categoryId: undefined, severityId: undefined };
+  issueDrawerState.page = 1;
+  await loadIssueDrawer(issueDrawerState.page, issueDrawerState.pageSize);
 };
 
 const openEditFromDetail = async () => {
@@ -304,14 +441,14 @@ const onSave = async (payload: ProjectFormPayload) => {
     formState.open = false;
     await refreshListAfterMutation();
 
-    if (updatedDetail) {
-      if (detailState.detail?.id === updatedDetail.id) {
-        detailState.detail = updatedDetail;
-      }
-      if (detailState.activeTab === "pr") {
-        prState.projectId = updatedDetail.id;
-        await loadPrs(prState.page, prState.pageSize);
-      }
+    if (updatedDetail && detailState.detail?.id === updatedDetail.id) {
+      detailState.detail = updatedDetail;
+    }
+    if (updatedDetail && prDrawerState.open && prDrawerState.projectId === updatedDetail.id) {
+      await loadPrDrawer(prDrawerState.page, prDrawerState.pageSize);
+    }
+    if (updatedDetail && issueDrawerState.open && issueDrawerState.projectId === updatedDetail.id) {
+      await loadIssueDrawer(issueDrawerState.page, issueDrawerState.pageSize);
     }
   } catch (error) {
     const err = error as Error;
@@ -329,9 +466,12 @@ const onDelete = async (projectId: number) => {
     if (detailState.detail?.id === projectId) {
       detailState.open = false;
       detailState.detail = null;
-      prState.items = [];
-      prState.total = 0;
-      prState.projectId = 0;
+    }
+    if (prDrawerState.projectId === projectId) {
+      prDrawerState.open = false;
+    }
+    if (issueDrawerState.projectId === projectId) {
+      issueDrawerState.open = false;
     }
   } catch (error) {
     const err = error as Error;
@@ -359,7 +499,7 @@ const onPageChange = async (page: number, pageSize: number) => {
 
 onMounted(async () => {
   try {
-    await Promise.all([loadRules(), loadList()]);
+    await Promise.all([loadRules(), loadNewFormInit(), loadList()]);
   } catch (error) {
     const err = error as Error;
     message.error(err.message || "初始化失败");

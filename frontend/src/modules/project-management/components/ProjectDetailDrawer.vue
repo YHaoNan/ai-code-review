@@ -12,105 +12,65 @@
           </div>
         </template>
 
-        <a-tabs :active-key="activeTab" @change="(key) => emit('tabChange', key as 'detail' | 'pr')">
-          <a-tab-pane key="detail" tab="详情">
-            <a-descriptions :column="1" bordered size="small">
-              <a-descriptions-item label="仓库地址">{{ detail?.repoUrl || "-" }}</a-descriptions-item>
-              <a-descriptions-item label="描述">{{ detail?.description || "-" }}</a-descriptions-item>
-              <a-descriptions-item label="标签">
-                <a-space wrap>
-                  <a-tag v-for="tag in detail?.tags || []" :key="tag.id">{{ tag.name }}</a-tag>
-                </a-space>
-              </a-descriptions-item>
-              <a-descriptions-item label="绑定 Rules">
-                <a-space direction="vertical" style="width: 100%" :size="6">
-                  <div v-for="rule in detail?.rules || []" :key="rule.id" class="rule-line">
-                    <strong>{{ rule.name }}</strong>
-                    <span>{{ rule.summary }}</span>
-                  </div>
-                </a-space>
-              </a-descriptions-item>
-            </a-descriptions>
-
-            <a-card class="inner-card" title="问题分类 Prompt（只读）" size="small">
-              <div v-for="row in detail?.issueCategoryPrompts || []" :key="row.issueCategoryId" class="prompt-item">
-                <a-tag :color="row.color">{{ row.name }}</a-tag>
-                <p>{{ row.prompt }}</p>
+        <a-descriptions :column="1" bordered size="small">
+          <a-descriptions-item label="仓库地址">{{ detail?.repoUrl || "-" }}</a-descriptions-item>
+          <a-descriptions-item label="目标分支">
+            <a-space wrap>
+              <a-tag v-for="branch in detail?.targetBranches || []" :key="branch" color="cyan">
+                {{ branch }}
+              </a-tag>
+              <span v-if="!detail?.targetBranches?.length">-</span>
+            </a-space>
+          </a-descriptions-item>
+          <a-descriptions-item label="文件排除规则">
+            <div class="multiline">{{ (detail?.fileExcludePatterns || []).join("\n") || "-" }}</div>
+          </a-descriptions-item>
+          <a-descriptions-item label="描述">{{ detail?.description || "-" }}</a-descriptions-item>
+          <a-descriptions-item label="标签">
+            <a-space wrap>
+              <a-tag v-for="tag in detail?.tags || []" :key="tag.id">{{ tag.name }}</a-tag>
+            </a-space>
+          </a-descriptions-item>
+          <a-descriptions-item label="绑定 Rules">
+            <a-space direction="vertical" style="width: 100%" :size="6">
+              <div v-for="rule in detail?.rules || []" :key="rule.id" class="rule-line">
+                <strong>{{ rule.name }}</strong>
+                <span>{{ rule.summary }}</span>
               </div>
-            </a-card>
+            </a-space>
+          </a-descriptions-item>
+        </a-descriptions>
 
-            <a-card class="inner-card" title="严重程度 Prompt（只读）" size="small">
-              <div v-for="row in detail?.severityLevelPrompts || []" :key="row.severityLevelId" class="prompt-item">
-                <a-tag :color="row.color">{{ row.name }}</a-tag>
-                <p>{{ row.prompt }}</p>
-              </div>
-            </a-card>
-          </a-tab-pane>
+        <a-card class="inner-card" title="问题分类 Prompt（只读）" size="small">
+          <div v-for="row in detail?.issueCategoryPrompts || []" :key="row.issueCategoryId" class="prompt-item">
+            <a-tag :color="row.color">{{ row.name }}</a-tag>
+            <p>{{ row.prompt }}</p>
+          </div>
+        </a-card>
 
-          <a-tab-pane key="pr" tab="PR列表">
-            <a-table
-              :data-source="prItems"
-              :loading="prLoading"
-              :pagination="false"
-              :row-key="(record: ProjectPrItem) => record.id"
-              size="middle"
-              class="pr-table"
-            >
-              <a-table-column title="标题" key="title">
-                <template #default="{ record }">
-                  <div class="title-cell">{{ record.title }}</div>
-                </template>
-              </a-table-column>
-              <a-table-column title="状态" data-index="status" key="status" width="120" />
-              <a-table-column title="描述" key="description">
-                <template #default="{ record }">
-                  <div class="description-cell">{{ record.description || "-" }}</div>
-                </template>
-              </a-table-column>
-              <a-table-column title="链接" key="url" width="90">
-                <template #default="{ record }">
-                  <a :href="record.url" target="_blank" rel="noreferrer">打开</a>
-                </template>
-              </a-table-column>
-            </a-table>
-
-            <div class="pager">
-              <a-pagination
-                :current="prPage"
-                :page-size="prPageSize"
-                :total="prTotal"
-                show-size-changer
-                :page-size-options="['10', '20', '50']"
-                @change="(page, pageSize) => emit('prPageChange', page, pageSize)"
-              />
-            </div>
-          </a-tab-pane>
-        </a-tabs>
+        <a-card class="inner-card" title="严重程度 Prompt（只读）" size="small">
+          <div v-for="row in detail?.severityLevelPrompts || []" :key="row.severityLevelId" class="prompt-item">
+            <a-tag :color="row.color">{{ row.name }}</a-tag>
+            <p>{{ row.prompt }}</p>
+          </div>
+        </a-card>
       </a-card>
     </a-skeleton>
   </a-drawer>
 </template>
 
 <script setup lang="ts">
-import type { ProjectDetail, ProjectPrItem } from "../api/projectManagementApi";
+import type { ProjectDetail } from "../api/projectManagementApi";
 
 defineProps<{
   open: boolean;
   loading: boolean;
   detail: ProjectDetail | null;
-  activeTab: "detail" | "pr";
-  prLoading: boolean;
-  prItems: ProjectPrItem[];
-  prTotal: number;
-  prPage: number;
-  prPageSize: number;
 }>();
 
 const emit = defineEmits<{
   close: [];
   edit: [];
-  tabChange: [tab: "detail" | "pr"];
-  prPageChange: [page: number, pageSize: number];
 }>();
 </script>
 
@@ -125,6 +85,11 @@ const emit = defineEmits<{
   justify-content: space-between;
   align-items: center;
   gap: 10px;
+}
+
+.multiline {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .rule-line {
@@ -148,30 +113,5 @@ const emit = defineEmits<{
   margin: 8px 0 0;
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.pr-table {
-  max-height: calc(100vh - 320px);
-  overflow: auto;
-}
-
-.title-cell {
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.description-cell {
-  max-width: 280px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pager {
-  margin-top: 14px;
-  display: flex;
-  justify-content: flex-end;
 }
 </style>

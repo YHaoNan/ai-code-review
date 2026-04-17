@@ -3,6 +3,7 @@ from __future__ import annotations
 from code_review_platform.app import create_app
 from code_review_platform.extensions import db
 from code_review_platform.modules.gitlab_connector.models import PullRequest, ReviewTask
+from code_review_platform.modules.project_management.models import Project
 from code_review_platform.modules.gitlab_connector.service import (
     GitLabReviewReporter,
     ReviewTaskExecutor,
@@ -63,6 +64,16 @@ def _webhook_headers(token: str = "test-webhook-token") -> dict[str, str]:
 def test_gitlab_webhook_accepts_supported_event_and_persists_task():
     app = _create_test_app()
     client = app.test_client()
+    with app.app_context():
+        db.session.add(
+            Project(
+                name="demo-project",
+                description="",
+                repo_url="https://gitlab.com/demo/group-repo",
+                repo_provider="GITLAB",
+            )
+        )
+        db.session.commit()
 
     response = client.post(
         "/api/connectors/gitlab/webhook",
@@ -78,6 +89,9 @@ def test_gitlab_webhook_accepts_supported_event_and_persists_task():
     with app.app_context():
         assert PullRequest.query.count() == 1
         assert ReviewTask.query.count() == 1
+        pr = PullRequest.query.first()
+        assert pr is not None
+        assert pr.project_id is not None
         task = ReviewTask.query.first()
         assert task is not None
         assert task.status == "WAITING"
@@ -135,6 +149,16 @@ def test_gitlab_webhook_ignores_unsupported_action_without_side_effects():
 def test_gitlab_webhook_is_idempotent_for_replayed_event():
     app = _create_test_app()
     client = app.test_client()
+    with app.app_context():
+        db.session.add(
+            Project(
+                name="demo-project",
+                description="",
+                repo_url="https://gitlab.com/demo/group-repo",
+                repo_provider="GITLAB",
+            )
+        )
+        db.session.commit()
     payload = _valid_webhook_payload()
 
     first = client.post(

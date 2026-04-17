@@ -28,6 +28,7 @@ export interface ProjectListItem {
   tags: TagItem[];
   reviewedPrCount: number;
   latestReviewedPr: ProjectPrItem | null;
+  latestReviewedPrs: ProjectPrItem[];
   updatedAt: string;
 }
 
@@ -37,6 +38,7 @@ export interface ProjectPrItem {
   title: string;
   description: string;
   status: string;
+  isRunning: boolean;
   url: string;
   updatedAt: string;
 }
@@ -46,6 +48,8 @@ export interface ProjectDetail {
   name: string;
   description: string;
   repoUrl: string;
+  targetBranches: string[];
+  fileExcludePatterns: string[];
   repoProvider: string;
   tags: TagItem[];
   rules: RuleItem[];
@@ -63,6 +67,8 @@ export interface ProjectFormPayload {
   name: string;
   description: string;
   repoUrl: string;
+  targetBranches: string[];
+  fileExcludePatterns: string[];
   tagNames: string[];
   ruleIds: number[];
   issueCategoryPrompts: Array<{ issueCategoryId: number; prompt: string }>;
@@ -81,6 +87,30 @@ export interface ProjectPrResponse {
   pageSize: number;
   total: number;
   items: ProjectPrItem[];
+}
+
+export interface ProjectIssueItem {
+  id: number;
+  prId: number;
+  prTitle: string;
+  prUrl: string;
+  filename: string;
+  startLine: number | null;
+  endLine: number | null;
+  categoryId: number;
+  categoryName: string;
+  severityId: number;
+  severityName: string;
+  description: string;
+  suggestion: string;
+  updatedAt: string;
+}
+
+export interface ProjectIssueResponse {
+  page: number;
+  pageSize: number;
+  total: number;
+  items: ProjectIssueItem[];
 }
 
 const request = createAlova({
@@ -133,12 +163,33 @@ const deleteProject = (projectId: number) => request.Delete(`/projects/${project
 
 const listProjectPrs = (
   projectId: number,
-  page: number,
-  pageSize: number
+  params: {
+    page: number;
+    pageSize: number;
+    status?: string;
+    keyword?: string;
+  }
 ) =>
   request
     .Get<ProjectPrResponse>(`/projects/${projectId}/prs`, {
-      params: { page, pageSize },
+      params,
+      cacheFor: 0
+    })
+    .send();
+
+const listProjectIssues = (
+  projectId: number,
+  params: {
+    page: number;
+    pageSize: number;
+    prId?: number;
+    categoryId?: number;
+    severityId?: number;
+  }
+) =>
+  request
+    .Get<ProjectIssueResponse>(`/projects/${projectId}/issues`, {
+      params,
       cacheFor: 0
     })
     .send();
@@ -154,5 +205,6 @@ export const projectManagementApi = {
   updateProject,
   deleteProject,
   listProjectPrs,
+  listProjectIssues,
   getNewFormInit
 };
