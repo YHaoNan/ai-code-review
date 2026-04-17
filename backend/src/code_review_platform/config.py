@@ -72,6 +72,10 @@ def load_settings(overrides: dict[str, object] | None = None) -> dict[str, objec
         "REVIEW_MODEL_API_KEY": os.getenv("REVIEW_MODEL_API_KEY", ""),
         "REVIEW_MODEL_NAME": os.getenv("REVIEW_MODEL_NAME", "gpt-4o-mini"),
         "REVIEW_MODEL_MAX_CONTEXT_TOKENS": _read_positive_int("REVIEW_MODEL_MAX_CONTEXT_TOKENS", "128000"),
+        "DAILY_SUMMARY_JOB_ENABLED": os.getenv("DAILY_SUMMARY_JOB_ENABLED", "true").lower() == "true",
+        "DAILY_SUMMARY_POLL_INTERVAL_SECONDS": float(
+            os.getenv("DAILY_SUMMARY_POLL_INTERVAL_SECONDS", "30")
+        ),
     }
 
     if overrides:

@@ -44,7 +44,13 @@
           <a :href="record.prUrl" target="_blank" rel="noreferrer">{{ record.prTitle }}</a>
         </template>
       </a-table-column>
-      <a-table-column title="文件" data-index="filename" key="filename" width="220" />
+      <a-table-column title="文件" key="filename" width="280">
+        <template #default="{ record }">
+          <a-tooltip :title="formatIssueFile(record)">
+            <div class="ellipsis-cell">{{ formatIssueFile(record) }}</div>
+          </a-tooltip>
+        </template>
+      </a-table-column>
       <a-table-column title="分类" key="category" width="130">
         <template #default="{ record }">
           <a-tag :color="record.categoryColor">{{ record.categoryName }}</a-tag>
@@ -57,7 +63,16 @@
       </a-table-column>
       <a-table-column title="描述" key="description">
         <template #default="{ record }">
-          <div class="description-cell">{{ record.description }}</div>
+          <a-tooltip :title="record.description">
+            <div class="ellipsis-cell">{{ record.description }}</div>
+          </a-tooltip>
+        </template>
+      </a-table-column>
+      <a-table-column title="建议" key="suggestion">
+        <template #default="{ record }">
+          <a-tooltip :title="record.suggestion">
+            <div class="ellipsis-cell">{{ record.suggestion }}</div>
+          </a-tooltip>
         </template>
       </a-table-column>
     </a-table>
@@ -128,6 +143,16 @@ const severityOptions = computed(() =>
 const onPageChange = (nextPage: number, nextPageSize: number) => {
   emit("pageChange", nextPage, nextPageSize);
 };
+
+const formatIssueFile = (record: ProjectIssueItem): string => {
+  if (record.startLine == null) {
+    return record.filename;
+  }
+  if (record.endLine == null || record.endLine === record.startLine) {
+    return `${record.filename}:${record.startLine}`;
+  }
+  return `${record.filename}:${record.startLine}~${record.endLine}`;
+};
 </script>
 
 <style scoped>
@@ -140,7 +165,7 @@ const onPageChange = (nextPage: number, nextPageSize: number) => {
   overflow: auto;
 }
 
-.description-cell {
+.ellipsis-cell {
   max-width: 360px;
   overflow: hidden;
   text-overflow: ellipsis;

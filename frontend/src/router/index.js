@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from "vue-router";
 
 import AppLayout from "../layouts/AppLayout.vue";
+import AdminOverviewPage from "../modules/admin-overview/views/AdminOverviewPage.vue";
 import ConfigManagementPage from "../modules/config-management/views/ConfigManagementPage.vue";
 import ProjectManagementPage from "../modules/project-management/views/ProjectManagementPage.vue";
 
@@ -13,7 +14,12 @@ const router = createRouter({
       children: [
         {
           path: "",
-          redirect: "/global-config/config-management"
+          redirect: "/admin/overview"
+        },
+        {
+          path: "admin/overview",
+          name: "admin-overview",
+          component: AdminOverviewPage
         },
         {
           path: "global-config/config-management",

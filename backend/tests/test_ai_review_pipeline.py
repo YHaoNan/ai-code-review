@@ -286,9 +286,17 @@ def test_summary_markdown_matches_template_structure(monkeypatch):
 
         md = captured.get("md", "")
         assert md.startswith("## 🤖 AI Code Review")
+        assert "运行时间：" in md
+        assert "TyAiFlow CodeReview" in md
+        assert "Status 成功" in md
         assert "本次提交发现问题：" in md
         assert "类问题：" in md
         assert "问题：" in md
         assert "## 潜在风险问题" in md
-        assert "```python" in md
-        assert "[" in md and "](" in md
+        assert "典型代码：" in md
+        assert "问题描述：模拟问题" in md
+        assert "```diff" in md
+        assert "同类问题列表：" in md
+        assert "描述：模拟问题" in md
+        assert "backend/src/a.py:1" in md
+        assert "](" not in "\n".join(line for line in md.splitlines() if "backend/src/a.py:1" in line)

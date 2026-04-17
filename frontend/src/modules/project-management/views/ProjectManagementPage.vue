@@ -85,7 +85,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive } from "vue";
+import { computed, onMounted, onUnmounted, reactive } from "vue";
 import { message } from "ant-design-vue";
 
 import {
@@ -497,13 +497,37 @@ const onPageChange = async (page: number, pageSize: number) => {
   await loadList();
 };
 
+let listAutoRefreshTimer: ReturnType<typeof setInterval> | null = null;
+
+const startListAutoRefresh = () => {
+  if (listAutoRefreshTimer) {
+    clearInterval(listAutoRefreshTimer);
+  }
+  listAutoRefreshTimer = setInterval(() => {
+    void loadList();
+  }, 10_000);
+};
+
+const stopListAutoRefresh = () => {
+  if (!listAutoRefreshTimer) {
+    return;
+  }
+  clearInterval(listAutoRefreshTimer);
+  listAutoRefreshTimer = null;
+};
+
 onMounted(async () => {
   try {
     await Promise.all([loadRules(), loadNewFormInit(), loadList()]);
+    startListAutoRefresh();
   } catch (error) {
     const err = error as Error;
     message.error(err.message || "初始化失败");
   }
+});
+
+onUnmounted(() => {
+  stopListAutoRefresh();
 });
 </script>
 

@@ -6,6 +6,9 @@ from .config import load_settings
 from .database import probe_database
 from .extensions import db, migrate
 from .logging_setup import configure_logging
+from .modules.admin_overview import admin_overview_bp
+from .modules.admin_overview import models as _admin_overview_models  # noqa: F401
+from .modules.admin_overview.scheduler import start_daily_summary_if_enabled
 from .modules.config_management import config_management_bp
 from .modules.config_management import models as _config_models  # noqa: F401
 from .modules.gitlab_connector import gitlab_connector_bp
@@ -34,6 +37,7 @@ def create_app(config_overrides: dict[str, object] | None = None) -> Flask:
 
     db.init_app(app)
     migrate.init_app(app, db)
+    app.register_blueprint(admin_overview_bp)
     app.register_blueprint(config_management_bp)
     app.register_blueprint(gitlab_connector_bp)
     app.register_blueprint(project_management_bp)
@@ -45,6 +49,7 @@ def create_app(config_overrides: dict[str, object] | None = None) -> Flask:
         ),
     )
     start_polling_if_enabled(app)
+    start_daily_summary_if_enabled(app)
 
     @app.get("/api/health")
     def health() -> tuple[object, int]:

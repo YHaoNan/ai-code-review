@@ -99,8 +99,10 @@ export interface ProjectIssueItem {
   endLine: number | null;
   categoryId: number;
   categoryName: string;
+  categoryColor: string;
   severityId: number;
   severityName: string;
+  severityColor: string;
   description: string;
   suggestion: string;
   updatedAt: string;

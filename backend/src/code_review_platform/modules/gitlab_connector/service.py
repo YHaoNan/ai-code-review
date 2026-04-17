@@ -139,7 +139,7 @@ class GitLabConnector:
             f"{self.api_base_url}/projects/{quote(pr.repo_external_id, safe='')}/"
             f"merge_requests/{quote(pr.pr_iid, safe='')}/notes"
         )
-        body = "## AI Code Review\n\n" + f"Task: `{task_id}`\n\n{summary_markdown}\n\nStructured issues: {len(issues)}"
+        body = "\n{summary_markdown}\n\nStructured issues: {len(issues)}"
         response = self._request_json("POST", endpoint, payload={"body": body})
         return {"external_comment_id": str(response.get("id") or ""), "reported_at": datetime.now(timezone.utc).isoformat()}
 

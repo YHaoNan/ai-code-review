@@ -5,6 +5,7 @@ import logging
 import math
 import re
 from collections import Counter
+from io import StringIO
 from pathlib import Path
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -16,11 +17,17 @@ from langchain_core.runnables import RunnableLambda
 
 from ..config_management.models import IssueCategory, SeverityLevel
 from ..project_management.models import Project
+from ..utils.badge import build_review_badges
 from .contracts import SourceConnector
 from .errors import FetchDiffError
 from .llm_factory import ReviewModelFactory
 from .models import PullRequest
 from .prompt_loader import PromptTemplateLoader
+
+try:
+    from unidiff import PatchSet
+except Exception:  # noqa: BLE001
+    PatchSet = None
 
 logger = logging.getLogger(__name__)
 
@@ -61,12 +68,18 @@ class ReviewPipeline:
     def run(
         self, *, pr_id: int, task_id: int
     ) -> tuple[str, list[dict[str, Any]], dict[str, Any], dict[str, Any]]:
+        started = time.perf_counter()
         chain = (
             RunnableLambda(self._node_fetch_diff)
             | RunnableLambda(self._node_issue_review)
             | RunnableLambda(self._node_summary)
         )
         output = chain.invoke({"pr_id": pr_id, "task_id": task_id})
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        output["summary_markdown"] = self._attach_runtime_line(
+            summary_markdown=str(output.get("summary_markdown") or ""),
+            elapsed_ms=elapsed_ms,
+        )
         return (
             output["summary_markdown"],
             output["issues"],
@@ -96,11 +109,14 @@ class ReviewPipeline:
         return {
             "pr_id": pr_id,
             "task_id": task_id,
+            "files": files,
             "issues": issues,
             "dropped_stats_json": dropped_stats,
             "dropped_reasons_json": dropped_reasons,
             "category_map": taxonomy["category_map"],
             "severity_map": taxonomy["severity_map"],
+            "category_color_map": taxonomy["category_color_map"],
+            "severity_color_map": taxonomy["severity_color_map"],
         }
 
     def _node_summary(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -108,15 +124,21 @@ class ReviewPipeline:
         task_id = int(data["task_id"])
         issues = list(data["issues"])
         dropped_reasons = dict(data["dropped_reasons_json"])
+        files = list(data.get("files") or [])
         category_map = dict(data.get("category_map") or {})
         severity_map = dict(data.get("severity_map") or {})
+        category_color_map = dict(data.get("category_color_map") or {})
+        severity_color_map = dict(data.get("severity_color_map") or {})
         summary_markdown = self._summary(
             pr_id=pr_id,
             task_id=task_id,
+            files=files,
             issues=issues,
             dropped_reasons=dropped_reasons,
             category_map=category_map,
             severity_map=severity_map,
+            category_color_map=category_color_map,
+            severity_color_map=severity_color_map,
         )
         data["summary_markdown"] = summary_markdown
         return data
@@ -392,10 +414,13 @@ class ReviewPipeline:
         *,
         pr_id: int,
         task_id: int,
+        files: list[dict[str, Any]],
         issues: list[dict[str, Any]],
         dropped_reasons: dict[str, Any],
         category_map: dict[int, str],
         severity_map: dict[int, str],
+        category_color_map: dict[int, str],
+        severity_color_map: dict[int, str],
     ) -> str:
         logger.info("chain.summary.start", extra={"task_id": task_id, "issue_count": len(issues)})
         enriched: list[dict[str, Any]] = []
@@ -408,6 +433,8 @@ class ReviewPipeline:
                     **issue,
                     "category_name": category_map.get(category_id, f"未知分类({category_id})"),
                     "severity_name": severity_map.get(severity_id, f"未知级别({severity_id})"),
+                    "category_color": category_color_map.get(category_id, "#7D8599"),
+                    "severity_color": severity_color_map.get(severity_id, "#7D8599"),
                 }
             )
 
@@ -443,6 +470,7 @@ class ReviewPipeline:
             total_summary=total_summary,
             similary_issues=similary_issues,
             issues=enriched,
+            files=files,
             dropped_reasons=dropped_reasons,
         )
         logger.info("chain.summary.done", extra={"task_id": task_id, "issue_count": len(issues)})
@@ -455,18 +483,23 @@ class ReviewPipeline:
         total_summary: str,
         similary_issues: list[dict[str, Any]],
         issues: list[dict[str, Any]],
+        files: list[dict[str, Any]],
         dropped_reasons: dict[str, Any],
     ) -> str:
         issue_by_id = {int(row["id"]): row for row in issues if "id" in row}
         category_counts = Counter(row.get("category_name") or "未知分类" for row in issues)
         severity_counts = Counter(row.get("severity_name") or "未知级别" for row in issues)
-
-        filenames = sorted({str(row.get("filename") or "") for row in issues if row.get("filename")})
-        file_contents = self._fetch_file_contents(pr_id=pr_id, filenames=filenames)
-        pr = PullRequest.query.get(pr_id)
+        diff_by_file = {
+            str(item.get("filename") or ""): str(item.get("unified_diff") or "")
+            for item in files
+            if item.get("filename")
+        }
+        badge_list = build_review_badges(success=True)
 
         lines: list[str] = [
             "## 🤖 AI Code Review",
+            "",
+            badge_list,
             "",
             f"> {total_summary}",
             "",
@@ -502,6 +535,25 @@ class ReviewPipeline:
             matched_ids = dedup
             lines.extend([f"## {title}", "", f"> {description}", ""])
 
+            typical_issue = issue_by_id.get(matched_ids[0]) if matched_ids else None
+            if typical_issue:
+                file_path = str(typical_issue.get("filename") or "unknown")
+                start_line = self._safe_int(typical_issue.get("start_line"))
+                end_line = self._safe_int(typical_issue.get("end_line"))
+                typical_description = str(typical_issue.get("description") or "").strip()
+                typical_diff = self._extract_typical_diff(
+                    file_path=file_path,
+                    unified_diff=diff_by_file.get(file_path),
+                    start_line=start_line,
+                    end_line=end_line,
+                )
+                lines.extend(["典型代码：", "```diff", typical_diff, "```"])
+                if typical_description:
+                    lines.extend([f"问题描述：{typical_description}"])
+                lines.append("")
+
+            lines.extend(["同类问题列表：", ""])
+
             for issue_id in matched_ids:
                 issue = issue_by_id.get(issue_id)
                 if issue is None:
@@ -511,16 +563,18 @@ class ReviewPipeline:
                 end_line = self._safe_int(issue.get("end_line"))
                 severity = str(issue.get("severity_name") or "未知级别")
                 category = str(issue.get("category_name") or "未知分类")
+                severity_color = str(issue.get("severity_color") or "#7D8599")
+                category_color = str(issue.get("category_color") or "#7D8599")
                 location = self._format_location(file_path, start_line, end_line)
-                file_url = self._build_file_url(pr=pr, file_path=file_path, start_line=start_line, end_line=end_line)
-                snippet = self._extract_code_snippet(file_contents.get(file_path), start_line, end_line)
-                language = self._guess_language(file_path)
-                lines.append(f"- `{severity}``{category}` [{location}]({file_url})")
-                lines.append(f"    ```{language}")
-                lines.append(f"    {snippet}")
-                lines.append("    ```")
-                lines.append(f"    - {str(issue.get('description') or '').strip()}")
-                lines.append(f"    - {str(issue.get('suggestion') or '').strip()}")
+                issue_description = str(issue.get("description") or "").strip()
+                lines.append(
+                    "- "
+                    f"{self._render_color_badge(severity, severity_color)} "
+                    f"{self._render_color_badge(category, category_color)} "
+                    f"{location}"
+                )
+                if issue_description:
+                    lines.append(f"  描述：{issue_description}")
             lines.append("")
 
         covered = set()
@@ -544,16 +598,18 @@ class ReviewPipeline:
                 end_line = self._safe_int(issue.get("end_line"))
                 severity = str(issue.get("severity_name") or "未知级别")
                 category = str(issue.get("category_name") or "未知分类")
+                severity_color = str(issue.get("severity_color") or "#7D8599")
+                category_color = str(issue.get("category_color") or "#7D8599")
                 location = self._format_location(file_path, start_line, end_line)
-                file_url = self._build_file_url(pr=pr, file_path=file_path, start_line=start_line, end_line=end_line)
-                snippet = self._extract_code_snippet(file_contents.get(file_path), start_line, end_line)
-                language = self._guess_language(file_path)
-                lines.append(f"- `{severity}``{category}` [{location}]({file_url})")
-                lines.append(f"    ```{language}")
-                lines.append(f"    {snippet}")
-                lines.append("    ```")
-                lines.append(f"    - {str(issue.get('description') or '').strip()}")
-                lines.append(f"    - {str(issue.get('suggestion') or '').strip()}")
+                issue_description = str(issue.get("description") or "").strip()
+                lines.append(
+                    "- "
+                    f"{self._render_color_badge(severity, severity_color)} "
+                    f"{self._render_color_badge(category, category_color)} "
+                    f"{location}"
+                )
+                if issue_description:
+                    lines.append(f"  描述：{issue_description}")
             lines.append("")
 
         if dropped_reasons.get("pr_issue_limit_reached"):
@@ -561,56 +617,77 @@ class ReviewPipeline:
 
         return "\n".join(lines).strip()
 
-    def _fetch_file_contents(self, *, pr_id: int, filenames: list[str]) -> dict[str, str]:
-        if not filenames:
-            return {}
-        output: dict[str, str] = {}
-        for idx in range(0, len(filenames), 100):
-            batch = filenames[idx : idx + 100]
-            result = self.connector.get_branch_files(pr_id, "HEAD", batch)
-            for row in result.get("files") or []:
-                name = str(row.get("filename") or "")
-                content = str(row.get("content") or "")
-                if name:
-                    output[name] = content
-        logger.info(
-            "chain.summary.files.loaded",
-            extra={"pr_id": pr_id, "requested_count": len(filenames), "loaded_count": len(output)},
+    def _extract_typical_diff(
+        self,
+        *,
+        file_path: str,
+        unified_diff: str | None,
+        start_line: int | None,
+        end_line: int | None,
+    ) -> str:
+        normalized = self._normalize_unified_diff_text(file_path=file_path, unified_diff=unified_diff)
+        target_line = start_line or end_line or 1
+        if PatchSet is None:
+            return "\n".join(normalized.splitlines()[:40]).strip()
+        try:
+            patch_set = PatchSet(StringIO(normalized))
+        except Exception:  # noqa: BLE001
+            return "\n".join(normalized.splitlines()[:40]).strip()
+        if not patch_set:
+            return "\n".join(normalized.splitlines()[:40]).strip()
+        patch = patch_set[0]
+        return self._extract_diff_window(file_path=file_path, patch=patch, target_line=target_line)
+
+    @staticmethod
+    def _normalize_unified_diff_text(*, file_path: str, unified_diff: str | None) -> str:
+        body = str(unified_diff or "").strip("\n")
+        if not body:
+            body = "@@ -1,0 +1,0 @@"
+        if not body.startswith(("diff --git", "--- ")):
+            if "@@" not in body:
+                raw_lines = body.splitlines() or [""]
+                if not any(line.startswith(("+", "-", " ")) for line in raw_lines):
+                    raw_lines = [f"+{line}" for line in raw_lines]
+                body = "@@ -1,0 +1,1 @@\n" + "\n".join(raw_lines)
+            body = f"--- a/{file_path}\n+++ b/{file_path}\n{body}"
+        return body
+
+    @staticmethod
+    def _extract_diff_window(*, file_path: str, patch: Any, target_line: int) -> str:
+        selected_hunk = patch[0] if len(patch) > 0 else None
+        for hunk in patch:
+            start = int(getattr(hunk, "target_start", 1))
+            length = max(1, int(getattr(hunk, "target_length", 1)))
+            if start <= target_line <= (start + length):
+                selected_hunk = hunk
+                break
+        if selected_hunk is None:
+            return f"--- a/{file_path}\n+++ b/{file_path}\n@@ -1,0 +1,0 @@"
+
+        hunk_lines = [str(line).rstrip("\n") for line in selected_hunk]
+        focus_idx = 0
+        for idx, line in enumerate(selected_hunk):
+            line_target = getattr(line, "target_line_no", None)
+            if line_target == target_line:
+                focus_idx = idx
+                break
+        start_idx = max(0, focus_idx - 8)
+        end_idx = min(len(hunk_lines), focus_idx + 9)
+        window_lines = hunk_lines[start_idx:end_idx]
+
+        source_start = int(getattr(selected_hunk, "source_start", 1))
+        target_start = int(getattr(selected_hunk, "target_start", 1))
+        source_length = max(1, int(getattr(selected_hunk, "source_length", 1)))
+        target_length = max(1, int(getattr(selected_hunk, "target_length", 1)))
+        header = f"@@ -{source_start},{source_length} +{target_start},{target_length} @@"
+        return "\n".join([f"--- a/{file_path}", f"+++ b/{file_path}", header, *window_lines]).strip()
+
+    @staticmethod
+    def _render_color_badge(label: str, color: str) -> str:
+        return (
+            f"<span style=\"display:inline-block;padding:0 6px;border-radius:8px;"
+            f"background:{color};color:#FFFFFF;line-height:20px;font-size:12px;\">{label}</span>"
         )
-        return output
-
-    @staticmethod
-    def _extract_code_snippet(content: str | None, start_line: int | None, end_line: int | None) -> str:
-        if not content:
-            return "<无法获取文件内容>"
-        lines = content.splitlines()
-        if not lines:
-            return "<空文件>"
-        start = max(1, start_line or 1)
-        end = max(start, end_line or start)
-        start_idx = min(len(lines), start) - 1
-        end_idx = min(len(lines), end)
-        snippet = "\n".join(lines[start_idx:end_idx]).strip()
-        return snippet or "<对应行内容为空>"
-
-    @staticmethod
-    def _guess_language(file_path: str) -> str:
-        lower = file_path.lower()
-        if lower.endswith(".py"):
-            return "python"
-        if lower.endswith(".js"):
-            return "javascript"
-        if lower.endswith(".ts"):
-            return "typescript"
-        if lower.endswith(".java"):
-            return "java"
-        if lower.endswith(".go"):
-            return "go"
-        if lower.endswith(".md"):
-            return "markdown"
-        if lower.endswith(".yaml") or lower.endswith(".yml"):
-            return "yaml"
-        return "text"
 
     @staticmethod
     def _format_location(file_path: str, start_line: int | None, end_line: int | None) -> str:
@@ -619,21 +696,6 @@ class ReviewPipeline:
         if end_line is None or end_line == start_line:
             return f"{file_path}:{start_line}"
         return f"{file_path}:{start_line}~{end_line}"
-
-    @staticmethod
-    def _build_file_url(
-        *, pr: PullRequest | None, file_path: str, start_line: int | None, end_line: int | None
-    ) -> str:
-        if not pr:
-            return pr.web_url if pr else "#"
-        base = pr.web_url.split("/-/merge_requests/")[0] if "/-/merge_requests/" in pr.web_url else pr.web_url
-        ref = pr.head_branch or "main"
-        anchor = ""
-        if start_line is not None and end_line is not None and end_line != start_line:
-            anchor = f"#L{start_line}-L{end_line}"
-        elif start_line is not None:
-            anchor = f"#L{start_line}"
-        return f"{base}/-/blob/{ref}/{file_path}{anchor}"
 
     def _invoke_json(
         self,
@@ -729,6 +791,8 @@ class ReviewPipeline:
             "severities": severity_payload,
             "category_map": {c["id"]: c["name"] for c in category_payload},
             "severity_map": {s["id"]: s["name"] for s in severity_payload},
+            "category_color_map": {c.id: c.color for c in categories},
+            "severity_color_map": {s.id: s.color for s in severities},
         }
         logger.info(
             "chain.taxonomy.load.done",
@@ -758,3 +822,15 @@ class ReviewPipeline:
                     extra={"pr_id": pr_id, "pattern": row},
                 )
         return patterns
+
+    @staticmethod
+    def _attach_runtime_line(*, summary_markdown: str, elapsed_ms: int) -> str:
+        text = (summary_markdown or "").strip()
+        if not text:
+            return text
+        elapsed_seconds = elapsed_ms / 1000
+        runtime_line = f"运行时间：{elapsed_seconds:.2f}s ({elapsed_ms}ms)"
+        lines = text.splitlines()
+        if len(lines) >= 2 and lines[0].startswith("## "):
+            return "\n".join([lines[0], "", runtime_line, *lines[1:]]).strip()
+        return f"{runtime_line}\n\n{text}".strip()
