@@ -574,7 +574,7 @@ class ProjectService:
     @staticmethod
     def soft_delete(project_id: int) -> None:
         project = _require_project(project_id)
-        project.deleted_at = datetime.utcnow()
+        project.deleted_at = datetime.now()
         db.session.commit()
 
     @staticmethod

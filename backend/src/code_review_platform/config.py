@@ -33,29 +33,43 @@ def build_mysql_url() -> str:
     )
 
 
+def _build_engine_options(database_uri: str, db_time_zone: str) -> dict[str, object]:
+    if database_uri.startswith("sqlite"):
+        return {}
+
+    options: dict[str, object] = {
+        "pool_pre_ping": True,
+        "pool_recycle": int(os.getenv("DB_POOL_RECYCLE", "1800")),
+        "pool_size": int(os.getenv("DB_POOL_SIZE", "5")),
+        "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", "10")),
+    }
+    if database_uri.startswith("mysql+"):
+        options["connect_args"] = {"init_command": f"SET time_zone='{db_time_zone}'"}
+    return options
+
+
 def load_settings(overrides: dict[str, object] | None = None) -> dict[str, object]:
     load_dotenv(override=False)
 
+    database_uri = build_mysql_url()
+    db_time_zone = os.getenv("DB_TIME_ZONE", "+08:00")
     settings: dict[str, object] = {
         "APP_ENV": os.getenv("APP_ENV", "development"),
         "APP_HOST": os.getenv("APP_HOST", "0.0.0.0"),
         "APP_PORT": int(os.getenv("APP_PORT", "5000")),
         "LOG_LEVEL": os.getenv("LOG_LEVEL", "INFO"),
+        "APP_TIMEZONE": os.getenv("APP_TIMEZONE", "Asia/Shanghai"),
         "DB_HOST": os.getenv("DB_HOST", "127.0.0.1"),
         "DB_PORT": int(os.getenv("DB_PORT", "3306")),
         "DB_USER": os.getenv("DB_USER", "<user>"),
         "DB_PASSWORD": os.getenv("DB_PASSWORD", "<password>"),
         "DB_NAME": os.getenv("DB_NAME", "code_review_platform"),
         "DB_CHARSET": os.getenv("DB_CHARSET", "utf8mb4"),
-        "DATABASE_URL": build_mysql_url(),
-        "SQLALCHEMY_DATABASE_URI": build_mysql_url(),
+        "DB_TIME_ZONE": db_time_zone,
+        "DATABASE_URL": database_uri,
+        "SQLALCHEMY_DATABASE_URI": database_uri,
         "SQLALCHEMY_TRACK_MODIFICATIONS": False,
-        "SQLALCHEMY_ENGINE_OPTIONS": {
-            "pool_pre_ping": True,
-            "pool_recycle": int(os.getenv("DB_POOL_RECYCLE", "1800")),
-            "pool_size": int(os.getenv("DB_POOL_SIZE", "5")),
-            "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", "10")),
-        },
+        "SQLALCHEMY_ENGINE_OPTIONS": _build_engine_options(database_uri, db_time_zone),
         "GITLAB_WEBHOOK_TOKEN": os.getenv("GITLAB_WEBHOOK_TOKEN", ""),
         "GITLAB_ACCESS_TOKEN": os.getenv("GITLAB_ACCESS_TOKEN", ""),
         "GITLAB_API_BASE_URL": os.getenv("GITLAB_API_BASE_URL", "https://gitlab.com/api/v4"),
@@ -80,5 +94,9 @@ def load_settings(overrides: dict[str, object] | None = None) -> dict[str, objec
 
     if overrides:
         settings.update(overrides)
+    settings["SQLALCHEMY_ENGINE_OPTIONS"] = _build_engine_options(
+        str(settings["SQLALCHEMY_DATABASE_URI"]),
+        str(settings.get("DB_TIME_ZONE", db_time_zone)),
+    )
 
     return settings

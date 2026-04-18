@@ -7,7 +7,7 @@ from typing import Any
 
 from flask import current_app
 
-from .service import DailySummaryJob, _normalize_now_shanghai
+from .service import DailySummaryJob, _normalize_now
 
 logger = logging.getLogger(__name__)
 
@@ -41,10 +41,10 @@ class DailySummaryRunner:
 
             while not self._stop_event.is_set():
                 try:
-                    now_sh = _normalize_now_shanghai(None)
-                    trigger_key = (now_sh.date().isoformat(), now_sh.hour)
-                    if job.should_trigger_at(now_sh) and self._last_trigger_key != trigger_key:
-                        result = job.run_once(now=now_sh)
+                    now_value = _normalize_now(None)
+                    trigger_key = (now_value.date().isoformat(), now_value.hour)
+                    if job.should_trigger_at(now_value) and self._last_trigger_key != trigger_key:
+                        result = job.run_once(now=now_value)
                         self._last_trigger_key = trigger_key
                         logger.info("daily summary run completed", extra={"result": result})
                 except Exception:  # noqa: BLE001

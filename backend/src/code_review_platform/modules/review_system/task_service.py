@@ -9,6 +9,7 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 
 from flask import current_app
+from sqlalchemy import func
 
 from ...extensions import db
 from .contracts import ConnectorRegistry
@@ -18,7 +19,9 @@ from .pipeline import ReviewPipeline
 
 logger = logging.getLogger(__name__)
 
-
+"""
+ReviewTask 业务逻辑层
+"""
 @contextmanager
 def _task_log_file_scope(task: ReviewTask, pr: PullRequest | None):
     project_id = pr.project_id if pr and pr.project_id is not None else 0
@@ -49,6 +52,9 @@ def _task_log_file_scope(task: ReviewTask, pr: PullRequest | None):
 
 
 class ReviewTaskService:
+    """
+    查询下一个待调度任务
+    """
     @staticmethod
     def claim_next_waiting_task() -> ReviewTask | None:
         # End any previous transaction snapshot so each poll sees latest committed WAITING rows.
@@ -62,7 +68,7 @@ class ReviewTaskService:
         updated = ReviewTask.query.filter_by(id=candidate.id, status="WAITING").update(
             {
                 ReviewTask.status: "RUNNING",
-                ReviewTask.last_attempt_at: datetime.utcnow(),
+                ReviewTask.last_attempt_at: func.now(),
                 ReviewTask.attempt_count: ReviewTask.attempt_count + 1,
             },
             synchronize_session=False,
@@ -77,6 +83,9 @@ class ReviewTaskService:
         logger.info("review task claimed", extra={"task_id": candidate.id, "status": claimed.status if claimed else "UNKNOWN"})
         return claimed
 
+    """
+    持久化任务工作流结果
+    """
     @staticmethod
     def persist_pipeline_result(*, task_id: int, summary_markdown: str, issues: list[dict[str, Any]], dropped_stats_json: dict[str, Any], dropped_reasons_json: dict[str, Any]) -> None:
         task = ReviewTask.query.get(task_id)
@@ -120,9 +129,9 @@ class ReviewTaskService:
             reported_at_raw = report_result.get("reported_at")
             if isinstance(reported_at_raw, str):
                 try:
-                    task.reported_at = datetime.fromisoformat(reported_at_raw.replace("Z", "+00:00"))
+                    task.reported_at = datetime.fromisoformat(reported_at_raw)
                 except ValueError:
-                    task.reported_at = datetime.utcnow()
+                    task.reported_at = datetime.now()
         db.session.commit()
 
     @staticmethod
@@ -151,6 +160,11 @@ class ReviewTaskExecutor:
             "- 请确认 Webhook -> 任务执行 -> 评论回写链路正常"
         )
 
+    """
+    执行任务
+    
+    将执行获取任务必要信息，创建日志文件，获取repo connector等必要操作，然后将任务交给ReviewPipeline处理
+    """
     def execute_task(self, task: ReviewTask) -> None:
         logger.info("review task execution started", extra={"task_id": task.id, "pr_id": task.pr_id})
         if self.reporter:

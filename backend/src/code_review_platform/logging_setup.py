@@ -43,6 +43,24 @@ class KeyValueFormatter(logging.Formatter):
         return base
 
 
+class MaxLevelFilter(logging.Filter):
+    def __init__(self, max_level: int) -> None:
+        super().__init__()
+        self.max_level = max_level
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno <= self.max_level
+
+
+class MinLevelFilter(logging.Filter):
+    def __init__(self, min_level: int) -> None:
+        super().__init__()
+        self.min_level = min_level
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno >= self.min_level
+
+
 def configure_logging(settings: dict[str, Any]) -> None:
     log_level = str(settings.get("LOG_LEVEL", "INFO")).upper()
     dictConfig(
@@ -55,15 +73,33 @@ def configure_logging(settings: dict[str, Any]) -> None:
                     "format": "%(asctime)s %(levelname)s [%(name)s] %(message)s",
                 }
             },
+            "filters": {
+                "max_warning": {
+                    "()": "code_review_platform.logging_setup.MaxLevelFilter",
+                    "max_level": logging.WARNING,
+                },
+                "min_error": {
+                    "()": "code_review_platform.logging_setup.MinLevelFilter",
+                    "min_level": logging.ERROR,
+                },
+            },
             "handlers": {
-                "console": {
+                "stdout": {
                     "class": "logging.StreamHandler",
                     "formatter": "keyvalue",
-                }
+                    "stream": "ext://sys.stdout",
+                    "filters": ["max_warning"],
+                },
+                "stderr": {
+                    "class": "logging.StreamHandler",
+                    "formatter": "keyvalue",
+                    "stream": "ext://sys.stderr",
+                    "filters": ["min_error"],
+                },
             },
             "root": {
                 "level": log_level,
-                "handlers": ["console"],
+                "handlers": ["stdout", "stderr"],
             },
         }
     )

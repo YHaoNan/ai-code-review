@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
@@ -139,9 +139,9 @@ class GitLabConnector:
             f"{self.api_base_url}/projects/{quote(pr.repo_external_id, safe='')}/"
             f"merge_requests/{quote(pr.pr_iid, safe='')}/notes"
         )
-        body = "\n{summary_markdown}\n\nStructured issues: {len(issues)}"
+        body = f"\n{summary_markdown}\n\nStructured issues: {len(issues)}"
         response = self._request_json("POST", endpoint, payload={"body": body})
-        return {"external_comment_id": str(response.get("id") or ""), "reported_at": datetime.now(timezone.utc).isoformat()}
+        return {"external_comment_id": str(response.get("id") or ""), "reported_at": datetime.now().isoformat()}
 
 
 class GitLabWebhookService:
@@ -237,7 +237,7 @@ class GitLabWebhookService:
 
         last_commit = attributes.get("last_commit") or {}
         last_commit_sha = str(last_commit.get("id") or attributes.get("last_commit_sha") or "")
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = datetime.now().isoformat()
         event_id = GitLabWebhookService._build_event_id(raw_body, headers)
 
         connector_payload_json = {
@@ -412,7 +412,7 @@ class GitLabReviewReporter:
 
         body = f"## Code Review (Mock)\n\nTask: `{task.id}`\n\n{markdown}"
         response = self._post_note(repo_external_id, pr_iid, body)
-        now = datetime.utcnow()
+        now = datetime.now()
         task.reported_at = now
         task.external_comment_id = str(response.get("id") or "") or None
         task.report_fingerprint = f"task:{task.id}"

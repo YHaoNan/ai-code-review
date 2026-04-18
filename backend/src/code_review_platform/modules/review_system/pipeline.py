@@ -56,6 +56,15 @@ class ReviewIssuePayload:
         }
 
 
+"""
+代码评审Pipeline
+
+代码评审工作被抽象成一个流水线，流水线上有若干节点，每一个节点会修改公共上下文，如：
+
+1. fetchDiff: 初始化上下文，并从仓库源拉取PR中的diff，放入上下文中
+2. issueReview: 从上下文中获取文件，逐个文件进行代码评审
+3. summary: 对代码评审中发现的issue进行总结，并调用仓库源进行总结报告（如提交评论）
+"""
 class ReviewPipeline:
     def __init__(self, connector: SourceConnector, settings: dict[str, Any]) -> None:
         self.connector = connector

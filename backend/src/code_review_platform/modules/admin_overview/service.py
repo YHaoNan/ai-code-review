@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from calendar import monthrange
 from typing import Any
 
@@ -17,7 +17,6 @@ from ..review_system.models import PullRequest, ReviewIssue
 from .models import ManagementDailySummary
 
 SCOPE_PLATFORM = "platform"
-SHANGHAI_TZ = timezone(timedelta(hours=8))
 
 
 @dataclass
@@ -55,18 +54,16 @@ def _parse_or_today(date_text: str | None) -> date:
             return date.fromisoformat(date_text.strip())
         except ValueError as exc:
             raise BadRequestError("date must be YYYY-MM-DD") from exc
-    return datetime.now(SHANGHAI_TZ).date()
+    return datetime.now().date()
 
 
-def _day_range_utc_for_shanghai(day: date) -> tuple[datetime, datetime]:
-    start_local = datetime.combine(day, time.min, tzinfo=SHANGHAI_TZ)
-    end_local = datetime.combine(day, time.max, tzinfo=SHANGHAI_TZ).replace(microsecond=999999)
-    start_utc = start_local.astimezone(timezone.utc).replace(tzinfo=None)
-    end_utc_exclusive = (end_local.astimezone(timezone.utc).replace(tzinfo=None))
-    return start_utc, end_utc_exclusive
+def _day_range_for_day(day: date) -> tuple[datetime, datetime]:
+    start_local = datetime.combine(day, time.min)
+    end_local = datetime.combine(day, time.max).replace(microsecond=999999)
+    return start_local, end_local
 
 
-def _range_utc_for_view_mode(view_mode: str, anchor_day: date) -> tuple[datetime, datetime, date, date]:
+def _range_for_view_mode(view_mode: str, anchor_day: date) -> tuple[datetime, datetime, date, date]:
     if view_mode == "day":
         start_day = anchor_day
         end_day = anchor_day
@@ -77,17 +74,15 @@ def _range_utc_for_view_mode(view_mode: str, anchor_day: date) -> tuple[datetime
         start_day = anchor_day.replace(day=1)
         end_day = anchor_day.replace(day=monthrange(anchor_day.year, anchor_day.month)[1])
 
-    range_start_utc, _ = _day_range_utc_for_shanghai(start_day)
-    _, range_end_utc = _day_range_utc_for_shanghai(end_day)
-    return range_start_utc, range_end_utc, start_day, end_day
+    range_start, _ = _day_range_for_day(start_day)
+    _, range_end = _day_range_for_day(end_day)
+    return range_start, range_end, start_day, end_day
 
 
-def _normalize_now_shanghai(now: datetime | None) -> datetime:
+def _normalize_now(now: datetime | None) -> datetime:
     if now is None:
-        return datetime.now(SHANGHAI_TZ)
-    if now.tzinfo is None:
-        return now.replace(tzinfo=SHANGHAI_TZ)
-    return now.astimezone(SHANGHAI_TZ)
+        return datetime.now()
+    return now
 
 
 def _is_missing_table_error(exc: Exception) -> bool:
@@ -97,8 +92,8 @@ def _is_missing_table_error(exc: Exception) -> bool:
     return "management_daily_summary" in text and "doesn't exist" in text
 
 
-def _is_in_schedule_window(now_shanghai: datetime) -> bool:
-    return now_shanghai.weekday() < 5 and 10 <= now_shanghai.hour < 18
+def _is_in_schedule_window(now_value: datetime) -> bool:
+    return now_value.weekday() < 5 and 10 <= now_value.hour < 18
 
 
 class OverviewMetricsService:
@@ -106,9 +101,9 @@ class OverviewMetricsService:
     def get_metrics(date_text: str | None, view_mode: str | None = None) -> dict[str, Any]:
         mode = _parse_view_mode(view_mode)
         target_day = _parse_or_today(date_text)
-        range_start_utc, range_end_utc, start_day, end_day = _range_utc_for_view_mode(mode, target_day)
+        range_start, range_end, start_day, end_day = _range_for_view_mode(mode, target_day)
 
-        base_filter = and_(ReviewIssue.created_at >= range_start_utc, ReviewIssue.created_at <= range_end_utc)
+        base_filter = and_(ReviewIssue.created_at >= range_start, ReviewIssue.created_at <= range_end)
 
         total = db.session.query(func.count(ReviewIssue.id)).filter(base_filter).scalar() or 0
         last_event = db.session.query(func.max(ReviewIssue.created_at)).filter(base_filter).scalar()
@@ -156,7 +151,7 @@ class OverviewMetricsService:
             .all()
         )
 
-        pr_filter = and_(PullRequest.created_at >= range_start_utc, PullRequest.created_at <= range_end_utc)
+        pr_filter = and_(PullRequest.created_at >= range_start, PullRequest.created_at <= range_end)
         pr_top_rows = (
             db.session.query(
                 PullRequest.project_id.label("project_id"),
@@ -259,12 +254,12 @@ class DailySummaryService:
 
 class DailySummaryJob:
     def run_once(self, now: datetime | None = None) -> dict[str, Any]:
-        now_sh = _normalize_now_shanghai(now)
-        if not _is_in_schedule_window(now_sh):
-            return {"status": "SKIPPED_WINDOW", "now": now_sh.isoformat()}
+        now_value = _normalize_now(now)
+        if not _is_in_schedule_window(now_value):
+            return {"status": "SKIPPED_WINDOW", "now": now_value.isoformat()}
 
-        summary_day = now_sh.date()
-        day_start_utc, day_end_utc = _day_range_utc_for_shanghai(summary_day)
+        summary_day = now_value.date()
+        day_start, day_end = _day_range_for_day(summary_day)
 
         try:
             row = ManagementDailySummary.query.filter_by(
@@ -306,7 +301,7 @@ class DailySummaryJob:
             )
             .outerjoin(IssueCategory, IssueCategory.id == ReviewIssue.category_id)
             .outerjoin(SeverityLevel, SeverityLevel.id == ReviewIssue.severity_id)
-            .filter(ReviewIssue.created_at >= day_start_utc, ReviewIssue.created_at <= day_end_utc)
+            .filter(ReviewIssue.created_at >= day_start, ReviewIssue.created_at <= day_end)
         )
 
         if row.last_issue_cursor_created_at is not None:
@@ -347,7 +342,7 @@ class DailySummaryJob:
             row.source_issue_count = int(row.source_issue_count or 0) + len(increment_rows)
             row.last_issue_cursor_created_at = latest.created_at
             row.last_issue_cursor_id = int(latest.id)
-            row.last_generated_at = datetime.utcnow()
+            row.last_generated_at = datetime.now()
             row.status = "ready"
             row.error_message = None
             db.session.commit()
@@ -368,7 +363,7 @@ class DailySummaryJob:
                 db.session.add(row)
             row.status = "failed"
             row.error_message = str(exc)[:2000]
-            row.last_generated_at = datetime.utcnow()
+            row.last_generated_at = datetime.now()
             db.session.commit()
             return {
                 "status": "FAILED",
@@ -378,8 +373,8 @@ class DailySummaryJob:
 
     @staticmethod
     def should_trigger_at(now: datetime | None = None) -> bool:
-        now_sh = _normalize_now_shanghai(now)
-        return _is_in_schedule_window(now_sh) and now_sh.minute < 5
+        now_value = _normalize_now(now)
+        return _is_in_schedule_window(now_value) and now_value.minute < 5
 
     @staticmethod
     def _extract_content(response: Any) -> str:
@@ -409,7 +404,7 @@ class DailySummaryJob:
         issue_block = "\n".join(issue_lines)
         return (
             "你是代码审查平台的管理助手，请输出中文 Markdown 日总结。\n"
-            f"日期（Asia/Shanghai）: {summary_day.isoformat()}\n"
+            f"日期: {summary_day.isoformat()}\n"
             "要求：\n"
             "1. 只总结新增 issue 反映出的风险态势。\n"
             "2. 输出简洁，包含：总体态势、高风险点、建议动作。\n"

@@ -5,6 +5,7 @@ from code_review_platform.extensions import db
 from code_review_platform.modules.gitlab_connector.models import PullRequest, ReviewTask
 from code_review_platform.modules.project_management.models import Project
 from code_review_platform.modules.gitlab_connector.service import (
+    GitLabConnector,
     GitLabReviewReporter,
     ReviewTaskExecutor,
     ReviewTaskService,
@@ -308,3 +309,51 @@ def test_reporter_dedupes_visible_comment_for_same_task(monkeypatch):
 
         reporter.report_review_result(task)
         assert calls["count"] == 1
+
+
+def test_gitlab_connector_report_review_result_interpolates_summary_and_issue_count(monkeypatch):
+    app = _create_test_app()
+
+    with app.app_context():
+        pr = PullRequest(
+            source_type="gitlab",
+            repo_external_id="123",
+            pr_external_id="2001",
+            pr_iid="12",
+            title="fix: connector",
+            web_url="https://gitlab.com/demo/group-repo/-/merge_requests/12",
+            author_username="alice",
+            status="OPEN",
+            connector_payload_json={"schema_version": 1},
+        )
+        db.session.add(pr)
+        db.session.commit()
+
+        connector = GitLabConnector(
+            api_base_url="https://gitlab.example/api/v4",
+            access_token="token",
+        )
+
+        captured: dict[str, object] = {}
+
+        def fake_request_json(_method: str, _endpoint: str, payload: dict | None = None):
+            captured["payload"] = payload
+            return {"id": 999}
+
+        monkeypatch.setattr(connector, "_request_json", fake_request_json)
+
+        result = connector.report_review_result(
+            pr_id=pr.id,
+            task_id=2,
+            summary_markdown="## Summary\\nDone",
+            issues=[{"id": 1}, {"id": 2}],
+        )
+
+        assert result["external_comment_id"] == "999"
+        payload = captured.get("payload")
+        assert isinstance(payload, dict)
+        body = str(payload.get("body") or "")
+        assert "{summary_markdown}" not in body
+        assert "{len(issues)}" not in body
+        assert "## Summary" in body
+        assert "Structured issues: 2" in body
