@@ -52,6 +52,7 @@ def _insert_waiting_task() -> int:
         connector_payload_json={"schema_version": 1},
         head_branch="feature/x",
         base_branch="main",
+        head_sha="abc123def456",
     )
     db.session.add(pr)
     db.session.flush()
@@ -96,6 +97,20 @@ def _mock_review_chat_model(monkeypatch):
     monkeypatch.setattr(llm_factory.ReviewModelFactory, "create_chat_model", lambda _settings: _FakeModel())
 
 
+def _mock_clone_repository_step(monkeypatch):
+    class _FakeCloneStep:
+        name = "clone_repository"
+
+        def run(self, context):
+            context["repo_path"] = "/tmp/test-repo"
+            context["clone_dir"] = "/tmp/test-clone"
+            context["worktree_path"] = "/tmp/test-worktree"
+            return context
+
+    import code_review_platform.modules.review_system.pipeline as pipeline_module
+    monkeypatch.setattr(pipeline_module, "CloneRepositoryStep", _FakeCloneStep)
+
+
 def test_claim_task_sets_running_and_attempt_metadata():
     app = _create_test_app()
     with app.app_context():
@@ -120,6 +135,7 @@ def test_connector_registry_routes_by_source_type():
 def test_executor_persists_issues_summary_and_dropped_reasons_when_report_fails(monkeypatch):
     app = _create_test_app()
     _mock_review_chat_model(monkeypatch)
+    _mock_clone_repository_step(monkeypatch)
 
     class _FakeConnector:
         def get_pull_request_diff(self, pr_id: int):
@@ -163,6 +179,7 @@ def test_executor_persists_issues_summary_and_dropped_reasons_when_report_fails(
 def test_fetch_diff_failure_marks_failed_without_partial_issues(monkeypatch):
     app = _create_test_app()
     _mock_review_chat_model(monkeypatch)
+    _mock_clone_repository_step(monkeypatch)
 
     class _BrokenConnector:
         def get_pull_request_diff(self, pr_id: int):
@@ -193,6 +210,7 @@ def test_fetch_diff_failure_marks_failed_without_partial_issues(monkeypatch):
 def test_markdown_file_is_skipped_from_issue_review(monkeypatch):
     app = _create_test_app()
     _mock_review_chat_model(monkeypatch)
+    _mock_clone_repository_step(monkeypatch)
 
     seen = {"issues_count": -1, "summary_markdown": ""}
 
@@ -235,6 +253,7 @@ def test_markdown_file_is_skipped_from_issue_review(monkeypatch):
 def test_summary_markdown_matches_template_structure(monkeypatch):
     app = _create_test_app()
     _mock_review_chat_model(monkeypatch)
+    _mock_clone_repository_step(monkeypatch)
 
     class _Connector:
         def get_pull_request_diff(self, pr_id: int):

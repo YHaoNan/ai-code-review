@@ -90,6 +90,8 @@ def load_settings(overrides: dict[str, object] | None = None) -> dict[str, objec
         "DAILY_SUMMARY_POLL_INTERVAL_SECONDS": float(
             os.getenv("DAILY_SUMMARY_POLL_INTERVAL_SECONDS", "30")
         ),
+        "REPO_STORAGE_PATH": os.getenv("REPO_STORAGE_PATH", "/tmp/code-review-repos"),
+        "REPO_CLONE_TIMEOUT_SECONDS": _read_positive_int("REPO_CLONE_TIMEOUT_SECONDS", "300"),
     }
 
     if overrides:

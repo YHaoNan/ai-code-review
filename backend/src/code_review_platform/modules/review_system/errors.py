@@ -27,3 +27,8 @@ class FetchDiffError(ConnectorError):
     def __init__(self, message: str) -> None:
         super().__init__(500, "FETCH_DIFF_FAILED", message)
 
+
+class CloneError(ConnectorError):
+    def __init__(self, message: str) -> None:
+        super().__init__(500, "CLONE_FAILED", message)
+

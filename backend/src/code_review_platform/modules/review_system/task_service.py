@@ -13,7 +13,7 @@ from sqlalchemy import func
 
 from ...extensions import db
 from .contracts import ConnectorRegistry
-from .errors import BadRequestError, ConnectorError, FetchDiffError
+from .errors import BadRequestError, CloneError, ConnectorError, FetchDiffError
 from .models import PullRequest, ReviewIssue, ReviewTask
 from .pipeline import ReviewPipeline
 
@@ -184,7 +184,7 @@ class ReviewTaskExecutor:
 
                 try:
                     summary_markdown, issues, dropped_stats, dropped_reasons = pipeline.run(pr_id=pr.id, task_id=task.id)
-                except FetchDiffError as exc:
+                except (FetchDiffError, CloneError) as exc:
                     ReviewTaskService.mark_task_failed(task.id, str(exc))
                     return
                 except Exception as exc:  # noqa: BLE001

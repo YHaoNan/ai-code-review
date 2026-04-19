@@ -18,9 +18,14 @@ from .modules.project_management import models as _project_models  # noqa: F401
 from .modules.review_system import models as _review_models  # noqa: F401
 from .modules.review_system.contracts import ConnectorRegistry
 from .modules.review_system.executor import start_polling_if_enabled
+from .modules.review_system.git_utils import check_git_available
 
 
 def create_app(config_overrides: dict[str, object] | None = None) -> Flask:
+    git_ok, git_message = check_git_available()
+    if not git_ok:
+        raise RuntimeError(f"Git check failed: {git_message}")
+
     app = Flask(__name__)
     settings = load_settings(config_overrides)
     configure_logging(settings)

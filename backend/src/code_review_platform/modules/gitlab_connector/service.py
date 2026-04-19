@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import time
 from datetime import datetime
 from typing import Any
@@ -142,6 +143,22 @@ class GitLabConnector:
         body = f"\n{summary_markdown}\n\nStructured issues: {len(issues)}"
         response = self._request_json("POST", endpoint, payload={"body": body})
         return {"external_comment_id": str(response.get("id") or ""), "reported_at": datetime.now().isoformat()}
+
+    def build_clone_url(self, pr_id: int) -> str:
+        """Build authenticated HTTPS clone URL for the repository."""
+        pr = self._get_pr(pr_id)
+        web_url = pr.web_url or ""
+        match = re.match(r"(https?://[^/]+/[^/]+/[^/]+?)(?:/-/.*)?$", web_url)
+        if not match:
+            raise BadRequestError(f"Cannot extract repo URL from: {web_url}")
+
+        repo_url = match.group(1)
+        if not repo_url.endswith(".git"):
+            repo_url += ".git"
+
+        parsed = urlparse(repo_url)
+        authenticated_url = f"https://oauth2:{self.access_token}@{parsed.netloc}{parsed.path}"
+        return authenticated_url
 
 
 class GitLabWebhookService:

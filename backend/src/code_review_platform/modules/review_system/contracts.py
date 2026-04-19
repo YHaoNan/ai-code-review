@@ -21,6 +21,10 @@ class SourceConnector(Protocol):
     ) -> dict[str, Any]:
         ...
 
+    def build_clone_url(self, pr_id: int) -> str:
+        """Build authenticated HTTPS clone URL for the repository."""
+        ...
+
 
 class ConnectorRegistry:
     _factories: dict[str, Any] = {}
