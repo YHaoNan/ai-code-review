@@ -93,6 +93,8 @@ def test_gitlab_webhook_accepts_supported_event_and_persists_task():
         pr = PullRequest.query.first()
         assert pr is not None
         assert pr.project_id is not None
+        assert pr.head_sha == "b"
+        assert pr.base_sha == "a"
         task = ReviewTask.query.first()
         assert task is not None
         assert task.status == "WAITING"
@@ -181,6 +183,45 @@ def test_gitlab_webhook_is_idempotent_for_replayed_event():
     with app.app_context():
         assert PullRequest.query.count() == 1
         assert ReviewTask.query.count() == 1
+
+
+def test_gitlab_webhook_update_without_diff_refs_keeps_existing_shas():
+    app = _create_test_app()
+    client = app.test_client()
+    with app.app_context():
+        db.session.add(
+            Project(
+                name="demo-project",
+                description="",
+                repo_url="https://gitlab.com/demo/group-repo",
+                repo_provider="GITLAB",
+            )
+        )
+        db.session.commit()
+
+    open_payload = _valid_webhook_payload(action="open")
+    first = client.post(
+        "/api/connectors/gitlab/webhook",
+        json=open_payload,
+        headers=_webhook_headers(),
+    )
+    assert first.status_code == 200
+
+    update_payload = _valid_webhook_payload(action="update")
+    update_payload["object_attributes"]["diff_refs"] = {}
+    update_payload["object_attributes"]["last_commit"] = {"id": ""}
+    second = client.post(
+        "/api/connectors/gitlab/webhook",
+        json=update_payload,
+        headers=_webhook_headers(),
+    )
+    assert second.status_code == 200
+
+    with app.app_context():
+        pr = PullRequest.query.first()
+        assert pr is not None
+        assert pr.head_sha == "b"
+        assert pr.base_sha == "a"
 
 
 def test_claim_next_waiting_task_is_single_winner():
@@ -357,3 +398,60 @@ def test_gitlab_connector_report_review_result_interpolates_summary_and_issue_co
         assert "{len(issues)}" not in body
         assert "## Summary" in body
         assert "Structured issues: 2" in body
+
+
+def test_gitlab_connector_build_clone_url_supports_http_merge_request_url_without_dash_segment():
+    app = _create_test_app()
+
+    with app.app_context():
+        pr = PullRequest(
+            source_type="gitlab",
+            repo_external_id="123",
+            pr_external_id="2001",
+            pr_iid="9",
+            title="fix: connector",
+            web_url="http://172.22.33.217:5480/root/code_review/merge_requests/9",
+            author_username="alice",
+            status="OPEN",
+            connector_payload_json={"schema_version": 1},
+        )
+        db.session.add(pr)
+        db.session.commit()
+
+        connector = GitLabConnector(
+            api_base_url="https://gitlab.example/api/v4",
+            access_token="token",
+        )
+
+        clone_url = connector.build_clone_url(pr.id)
+        assert (
+            clone_url
+            == "http://oauth2:token@172.22.33.217:5480/root/code_review.git"
+        )
+
+
+def test_gitlab_connector_build_clone_url_keeps_https_for_dash_merge_request_url():
+    app = _create_test_app()
+
+    with app.app_context():
+        pr = PullRequest(
+            source_type="gitlab",
+            repo_external_id="123",
+            pr_external_id="2001",
+            pr_iid="12",
+            title="fix: connector",
+            web_url="https://gitlab.com/demo/group-repo/-/merge_requests/12",
+            author_username="alice",
+            status="OPEN",
+            connector_payload_json={"schema_version": 1},
+        )
+        db.session.add(pr)
+        db.session.commit()
+
+        connector = GitLabConnector(
+            api_base_url="https://gitlab.example/api/v4",
+            access_token="token",
+        )
+
+        clone_url = connector.build_clone_url(pr.id)
+        assert clone_url == "https://oauth2:token@gitlab.com/demo/group-repo.git"

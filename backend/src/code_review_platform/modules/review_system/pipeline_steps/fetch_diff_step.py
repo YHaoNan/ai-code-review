@@ -16,11 +16,18 @@ class FetchDiffStep(ReviewPipelineStep):
     def __init__(self, connector: SourceConnector) -> None:
         self.connector = connector
 
-    def run(self, context: PipelineContext) -> PipelineContext:
+    def run(self, context: PipelineContext) -> None:
         pr_id = int(context["pr_id"])
         task_id = int(context["task_id"])
         files = self._fetch_diff(pr_id=pr_id, task_id=task_id)
-        return {"pr_id": pr_id, "task_id": task_id, "files": files}
+        is_ignored = context.get("is_ignored_file")
+        if callable(is_ignored):
+            files = [
+                file
+                for file in files
+                if not bool(is_ignored(str(file.get("filename") or "")))
+            ]
+        context["files"] = files
 
     def _fetch_diff(self, *, pr_id: int, task_id: int) -> list[dict[str, Any]]:
         logger.info("chain.fetchDiff.start", extra={"task_id": task_id, "pr_id": pr_id})

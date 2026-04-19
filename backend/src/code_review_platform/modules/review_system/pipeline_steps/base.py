@@ -9,5 +9,5 @@ PipelineContext = dict[str, Any]
 class ReviewPipelineStep:
     name: str
 
-    def run(self, context: PipelineContext) -> PipelineContext:
+    def run(self, context: PipelineContext) -> None:
         raise NotImplementedError

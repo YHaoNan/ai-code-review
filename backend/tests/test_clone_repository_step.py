@@ -94,10 +94,10 @@ def test_clone_repository_step_creates_context():
             ) as mock_clone:
                 mock_clone.return_value = None
 
-                result = step.run(context)
+                step.run(context)
 
-        assert "repo_path" in result
-        assert "pr_1_task_1" in result["repo_path"]
+        assert "repo_path" in context
+        assert "pr_1_task_1" in context["repo_path"]
         mock_connector.build_clone_url.assert_called_once_with(pr_id)
         mock_clone.assert_called_once()
 

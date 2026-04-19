@@ -28,7 +28,7 @@ class SummaryStep(ReviewPipelineStep):
         self.chat_model = chat_model
         self.prompt_loader = prompt_loader
 
-    def run(self, context: PipelineContext) -> PipelineContext:
+    def run(self, context: PipelineContext) -> None:
         pr_id = int(context["pr_id"])
         task_id = int(context["task_id"])
         issues = list(context["issues"])
@@ -50,7 +50,6 @@ class SummaryStep(ReviewPipelineStep):
             severity_color_map=severity_color_map,
         )
         context["summary_markdown"] = summary_markdown
-        return context
 
     def _summary(
         self,

@@ -145,23 +145,55 @@ class GitLabConnector:
         return {"external_comment_id": str(response.get("id") or ""), "reported_at": datetime.now().isoformat()}
 
     def build_clone_url(self, pr_id: int) -> str:
-        """Build authenticated HTTPS clone URL for the repository."""
+        """Build authenticated clone URL for the repository (supports HTTP/HTTPS)."""
         pr = self._get_pr(pr_id)
         web_url = pr.web_url or ""
-        match = re.match(r"(https?://[^/]+/[^/]+/[^/]+?)(?:/-/.*)?$", web_url)
-        if not match:
+        parsed = urlparse(web_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise BadRequestError(f"Cannot extract repo URL from: {web_url}")
 
-        repo_url = match.group(1)
+        path_parts = [segment for segment in (parsed.path or "").split("/") if segment]
+        repo_parts: list[str] | None = None
+        for index, segment in enumerate(path_parts):
+            if segment != "merge_requests":
+                continue
+            if index >= 1 and path_parts[index - 1] == "-":
+                repo_parts = path_parts[: index - 1]
+            else:
+                repo_parts = path_parts[:index]
+            break
+
+        if repo_parts:
+            repo_path = "/" + "/".join(repo_parts)
+        else:
+            # Fallback for URLs that are already repository URLs.
+            repo_path = (parsed.path or "").rstrip("/")
+            if repo_path.endswith(".git"):
+                repo_path = repo_path[:-4]
+            if not repo_path:
+                raise BadRequestError(f"Cannot extract repo URL from: {web_url}")
+
+        repo_url = f"{parsed.scheme}://{parsed.netloc}{repo_path}"
         if not repo_url.endswith(".git"):
             repo_url += ".git"
 
-        parsed = urlparse(repo_url)
-        authenticated_url = f"https://oauth2:{self.access_token}@{parsed.netloc}{parsed.path}"
+        repo_parsed = urlparse(repo_url)
+        authenticated_url = (
+            f"{repo_parsed.scheme}://oauth2:{self.access_token}@"
+            f"{repo_parsed.netloc}{repo_parsed.path}"
+        )
         return authenticated_url
 
 
 class GitLabWebhookService:
+    @staticmethod
+    def _pick_sha(*candidates: Any) -> str | None:
+        for value in candidates:
+            text = str(value or "").strip()
+            if text:
+                return text
+        return None
+
     @staticmethod
     def _is_target_branch_enabled(project_id: int, target_branch: str) -> bool:
         project = Project.query.get(project_id)
@@ -269,6 +301,35 @@ class GitLabWebhookService:
         }
 
         diff_refs = attributes.get("diff_refs") or {}
+        changes = payload.get("changes") or {}
+        changes_diff_refs = changes.get("diff_refs") if isinstance(changes, dict) else {}
+        current_diff_refs = (
+            changes_diff_refs.get("current")
+            if isinstance(changes_diff_refs, dict)
+            else {}
+        )
+        previous_diff_refs = (
+            changes_diff_refs.get("previous")
+            if isinstance(changes_diff_refs, dict)
+            else {}
+        )
+
+        head_sha = GitLabWebhookService._pick_sha(
+            diff_refs.get("head_sha"),
+            current_diff_refs.get("head_sha"),
+            previous_diff_refs.get("head_sha"),
+            last_commit.get("id"),
+            attributes.get("last_commit_sha"),
+        )
+        base_sha = GitLabWebhookService._pick_sha(
+            diff_refs.get("base_sha"),
+            current_diff_refs.get("base_sha"),
+            previous_diff_refs.get("base_sha"),
+            diff_refs.get("start_sha"),
+            current_diff_refs.get("start_sha"),
+            previous_diff_refs.get("start_sha"),
+        )
+
         return {
             "event_id": event_id,
             "event_time": now_iso,
@@ -285,8 +346,8 @@ class GitLabWebhookService:
             "author_username": str(user.get("username") or attributes.get("last_commit", {}).get("author", {}).get("name") or "unknown"),
             "head_branch": str(attributes.get("source_branch") or ""),
             "base_branch": str(attributes.get("target_branch") or ""),
-            "head_sha": str(diff_refs.get("head_sha") or "") or None,
-            "base_sha": str(diff_refs.get("base_sha") or "") or None,
+            "head_sha": head_sha,
+            "base_sha": base_sha,
             "idempotency_key": "|".join(["gitlab", repo_external_id, pr_external_id, action, last_commit_sha]),
             "connector_payload_json": connector_payload_json,
         }
@@ -306,8 +367,18 @@ class GitLabWebhookService:
         record.status = "OPEN"
         record.head_branch = event.get("head_branch") or ""
         record.base_branch = event.get("base_branch") or ""
-        record.head_sha = event.get("head_sha")
-        record.base_sha = event.get("base_sha")
+        incoming_head_sha = event.get("head_sha")
+        if incoming_head_sha:
+            record.head_sha = str(incoming_head_sha)
+        elif created and not record.head_sha:
+            # Keep nullable for compatibility, but never erase an existing SHA on updates.
+            record.head_sha = None
+
+        incoming_base_sha = event.get("base_sha")
+        if incoming_base_sha:
+            record.base_sha = str(incoming_base_sha)
+        elif created and not record.base_sha:
+            record.base_sha = None
         record.connector_payload_json = event["connector_payload_json"]
         db.session.flush()
 

@@ -53,7 +53,7 @@ class IssueReviewStep(ReviewPipelineStep):
         self.prompt_loader = prompt_loader
         self._taxonomy_cache: dict[str, Any] | None = None
 
-    def run(self, context: PipelineContext) -> PipelineContext:
+    def run(self, context: PipelineContext) -> None:
         pr_id = int(context["pr_id"])
         task_id = int(context["task_id"])
         files = list(context["files"])
@@ -66,18 +66,13 @@ class IssueReviewStep(ReviewPipelineStep):
             severities=taxonomy["severities"],
             file_exclude_patterns=file_exclude_patterns,
         )
-        return {
-            "pr_id": pr_id,
-            "task_id": task_id,
-            "files": files,
-            "issues": issues,
-            "dropped_stats_json": dropped_stats,
-            "dropped_reasons_json": dropped_reasons,
-            "category_map": taxonomy["category_map"],
-            "severity_map": taxonomy["severity_map"],
-            "category_color_map": taxonomy["category_color_map"],
-            "severity_color_map": taxonomy["severity_color_map"],
-        }
+        context["issues"] = issues
+        context["dropped_stats_json"] = dropped_stats
+        context["dropped_reasons_json"] = dropped_reasons
+        context["category_map"] = taxonomy["category_map"]
+        context["severity_map"] = taxonomy["severity_map"]
+        context["category_color_map"] = taxonomy["category_color_map"]
+        context["severity_color_map"] = taxonomy["severity_color_map"]
 
     def _issue_review(
         self,

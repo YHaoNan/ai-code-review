@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 class CloneRepositoryStep(ReviewPipelineStep):
     name = "clone_repository"
 
-    def run(self, context: PipelineContext) -> PipelineContext:
+    def run(self, context: PipelineContext) -> None:
         pr_id = int(context["pr_id"])
         task_id = int(context["task_id"])
 
@@ -54,7 +54,7 @@ class CloneRepositoryStep(ReviewPipelineStep):
             logger.error(f"Clone failed for PR {pr_id}: {e}")
             raise CloneError(str(e)) from e
 
-        return context
+        return None
 
     @staticmethod
     def cleanup_repo(repo_path: Path | str) -> None:
