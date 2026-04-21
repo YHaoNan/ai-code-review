@@ -60,12 +60,8 @@ class RuleTagRelation(db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True)
-    rule_id = db.Column(
-        db.Integer, db.ForeignKey("cfg_rules.id", ondelete="CASCADE"), nullable=False
-    )
-    tag_id = db.Column(
-        db.Integer, db.ForeignKey("cfg_rule_tags.id", ondelete="CASCADE"), nullable=False
-    )
+    rule_id = db.Column(db.Integer, nullable=False)
+    tag_id = db.Column(db.Integer, nullable=False)
 
 
 class RuleReference(db.Model):
@@ -76,9 +72,7 @@ class RuleReference(db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True)
-    rule_id = db.Column(
-        db.Integer, db.ForeignKey("cfg_rules.id", ondelete="CASCADE"), nullable=False
-    )
+    rule_id = db.Column(db.Integer, nullable=False)
     source_type = db.Column(db.String(64), nullable=False)
     source_id = db.Column(db.String(64), nullable=False)
 

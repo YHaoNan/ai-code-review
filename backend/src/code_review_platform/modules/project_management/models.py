@@ -24,6 +24,8 @@ class Project(TimestampMixin, db.Model):
     name = db.Column(db.String(100), nullable=False)
     description = db.Column(db.Text, nullable=True)
     repo_url = db.Column(db.String(500), nullable=False)
+    target_branches = db.Column(db.String(1000), nullable=False, default="")
+    file_exclude_patterns = db.Column(db.Text, nullable=False, default="")
     repo_provider = db.Column(db.String(32), nullable=False, default="GITLAB")
     deleted_at = db.Column(db.DateTime, nullable=True)
 
@@ -47,12 +49,8 @@ class ProjectTagRelation(TimestampMixin, db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True)
-    project_id = db.Column(
-        db.Integer, db.ForeignKey("pm_projects.id", ondelete="CASCADE"), nullable=False
-    )
-    tag_id = db.Column(
-        db.Integer, db.ForeignKey("pm_tags.id", ondelete="CASCADE"), nullable=False
-    )
+    project_id = db.Column(db.Integer, nullable=False)
+    tag_id = db.Column(db.Integer, nullable=False)
 
 
 class ProjectRule(TimestampMixin, db.Model):
@@ -63,9 +61,7 @@ class ProjectRule(TimestampMixin, db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True)
-    project_id = db.Column(
-        db.Integer, db.ForeignKey("pm_projects.id", ondelete="CASCADE"), nullable=False
-    )
+    project_id = db.Column(db.Integer, nullable=False)
     rule_id = db.Column(db.Integer, nullable=False)
 
 
@@ -77,9 +73,7 @@ class ProjectIssueCategory(TimestampMixin, db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True)
-    project_id = db.Column(
-        db.Integer, db.ForeignKey("pm_projects.id", ondelete="CASCADE"), nullable=False
-    )
+    project_id = db.Column(db.Integer, nullable=False)
     issue_category_id = db.Column(db.Integer, nullable=False)
     prompt = db.Column(db.String(2000), nullable=False)
 
@@ -92,9 +86,7 @@ class ProjectSeverityLevel(TimestampMixin, db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True)
-    project_id = db.Column(
-        db.Integer, db.ForeignKey("pm_projects.id", ondelete="CASCADE"), nullable=False
-    )
+    project_id = db.Column(db.Integer, nullable=False)
     severity_level_id = db.Column(db.Integer, nullable=False)
     prompt = db.Column(db.String(2000), nullable=False)
 
@@ -107,9 +99,7 @@ class ProjectPR(TimestampMixin, db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True)
-    project_id = db.Column(
-        db.Integer, db.ForeignKey("pm_projects.id", ondelete="CASCADE"), nullable=False
-    )
+    project_id = db.Column(db.Integer, nullable=False)
     external_pr_id = db.Column(db.String(128), nullable=False)
     title = db.Column(db.String(500), nullable=False)
     description = db.Column(db.Text, nullable=True)

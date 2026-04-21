@@ -5,11 +5,14 @@ from flask import Blueprint, current_app, jsonify, request
 from .service import (
     BadRequestError,
     NotFoundError,
+    ProjectIssueService,
     ProjectMetaService,
     ProjectPrService,
     ProjectService,
     ServiceError,
+    parse_optional_int,
     parse_pagination_params,
+    parse_review_status,
     parse_tag_ids,
 )
 
@@ -95,7 +98,35 @@ def list_project_prs(project_id: int):
         page, page_size = parse_pagination_params(
             request.args.get("page"), request.args.get("pageSize")
         )
-        return _ok(ProjectPrService.list_project_prs(project_id, page, page_size))
+        return _ok(
+            ProjectPrService.list_project_prs(
+                project_id,
+                page,
+                page_size,
+                status=parse_review_status(request.args.get("status")),
+                keyword=str(request.args.get("keyword") or ""),
+            )
+        )
+    except Exception as exc:
+        return _handle_service_error(exc)
+
+
+@project_management_bp.get("/<int:project_id>/issues")
+def list_project_issues(project_id: int):
+    try:
+        page, page_size = parse_pagination_params(
+            request.args.get("page"), request.args.get("pageSize")
+        )
+        return _ok(
+            ProjectIssueService.list_project_issues(
+                project_id,
+                page,
+                page_size,
+                pr_id=parse_optional_int(request.args.get("prId"), "prId"),
+                category_id=parse_optional_int(request.args.get("categoryId"), "categoryId"),
+                severity_id=parse_optional_int(request.args.get("severityId"), "severityId"),
+            )
+        )
     except Exception as exc:
         return _handle_service_error(exc)
 

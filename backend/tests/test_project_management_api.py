@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 from code_review_platform.app import create_app
 from code_review_platform.extensions import db
 from code_review_platform.modules.config_management.models import IssueCategory, Rule, SeverityLevel
-from code_review_platform.modules.project_management.models import Project, ProjectPR
+from code_review_platform.modules.project_management.models import Project
+from code_review_platform.modules.review_system.models import PullRequest, ReviewIssue, ReviewTask
 
 
 def _create_test_app():
@@ -140,7 +141,7 @@ def test_soft_delete_removes_project_from_default_query():
     assert list_resp.get_json()["total"] == 0
 
 
-def test_new_form_init_and_pr_list():
+def test_new_form_init_and_pr_issue_list_from_cr_tables():
     app = _create_test_app()
     client = app.test_client()
     issue_id, severity_id, rule_id = _seed_global_config(app)
@@ -156,35 +157,81 @@ def test_new_form_init_and_pr_list():
 
     with app.app_context():
         now = datetime.utcnow()
-        db.session.add_all(
-            [
-                ProjectPR(
-                    project_id=project_id,
-                    external_pr_id="12",
-                    title="fix: A",
-                    description="desc A",
-                    status="FINISHED",
-                    url="https://gitlab.com/a/b/-/merge_requests/12",
-                    updated_at=now - timedelta(minutes=1),
-                ),
-                ProjectPR(
-                    project_id=project_id,
-                    external_pr_id="13",
-                    title="fix: B",
-                    description="desc B",
-                    status="FINISHED",
-                    url="https://gitlab.com/a/b/-/merge_requests/13",
-                    updated_at=now,
-                ),
-            ]
+        pr1 = PullRequest(
+            project_id=project_id,
+            source_type="gitlab",
+            repo_external_id="123",
+            pr_external_id="2001",
+            pr_iid="12",
+            title="fix: A",
+            web_url="https://gitlab.com/a/b/-/merge_requests/12",
+            author_username="alice",
+            status="OPEN",
+            connector_payload_json={"description": "desc A"},
         )
+        pr2 = PullRequest(
+            project_id=project_id,
+            source_type="gitlab",
+            repo_external_id="123",
+            pr_external_id="2002",
+            pr_iid="13",
+            title="fix: B",
+            web_url="https://gitlab.com/a/b/-/merge_requests/13",
+            author_username="bob",
+            status="OPEN",
+            connector_payload_json={"description": "desc B"},
+            updated_at=now,
+        )
+        db.session.add_all([pr1, pr2])
+        db.session.flush()
+
+        task1 = ReviewTask(
+            pr_id=pr1.id,
+            status="SUCCESS",
+            payload_json={},
+            idempotency_key="pm-test-k1",
+            updated_at=now - timedelta(minutes=1),
+        )
+        task2 = ReviewTask(
+            pr_id=pr2.id,
+            status="SUCCESS",
+            payload_json={},
+            idempotency_key="pm-test-k2",
+            updated_at=now,
+        )
+        db.session.add_all([task1, task2])
+        db.session.flush()
+
+        issue = ReviewIssue(
+            task_id=task2.id,
+            pr_id=pr2.id,
+            filename="backend/src/demo.py",
+            start_line=10,
+            end_line=12,
+            category_id=issue_id,
+            severity_id=severity_id,
+            description="存在潜在空指针风险",
+            suggestion="增加空值判断",
+            source_slice_index=0,
+        )
+        db.session.add(issue)
         db.session.commit()
 
     prs_resp = client.get(f"/api/projects/{project_id}/prs?page=1&pageSize=20")
     assert prs_resp.status_code == 200
     prs_body = prs_resp.get_json()
     assert prs_body["total"] == 2
-    assert prs_body["items"][0]["externalPrId"] == "13"
+    by_external_pr = {item["externalPrId"]: item for item in prs_body["items"]}
+    assert "13" in by_external_pr
+    assert by_external_pr["13"]["status"] == "SUCCESS"
+
+    issues_resp = client.get(f"/api/projects/{project_id}/issues?page=1&pageSize=20")
+    assert issues_resp.status_code == 200
+    issues_body = issues_resp.get_json()
+    assert issues_body["total"] == 1
+    assert issues_body["items"][0]["categoryName"] == "可维护性"
+    assert issues_body["items"][0]["severityName"] == "严重"
+    assert issues_body["items"][0]["prTitle"] == "fix: B"
 
 
 def test_update_project_replaces_relations_and_validates_prompt():

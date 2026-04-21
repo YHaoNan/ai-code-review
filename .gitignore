@@ -55,3 +55,6 @@ pnpm-debug.log*
 *.temp
 *.bak
 *.pid
+
+
+ast/

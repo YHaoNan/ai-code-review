@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -9,10 +10,11 @@ from sqlalchemy import and_, func
 
 from ...extensions import db
 from ..config_management.models import IssueCategory, Rule, SeverityLevel
+from ..review_system.models import PullRequest, ReviewIssue, ReviewTask
+from ..review_system.statuses import ReviewTaskStatus
 from .models import (
     Project,
     ProjectIssueCategory,
-    ProjectPR,
     ProjectRule,
     ProjectSeverityLevel,
     ProjectTagRelation,
@@ -21,6 +23,8 @@ from .models import (
 
 MAX_PROMPT_LENGTH = 2000
 PROJECT_BIZ_TYPE = "Project"
+MAX_TARGET_BRANCH_LENGTH = 200
+MAX_FILE_EXCLUDE_PATTERNS_LENGTH = 20000
 
 
 @dataclass
@@ -78,6 +82,14 @@ def _normalize_optional_text(value: Any, field: str, max_len: int = 2000) -> str
     return normalized
 
 
+def _split_csv_text(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item and item.strip()]
+
+
+def _split_multiline_text(value: str) -> list[str]:
+    return [item.strip() for item in value.splitlines() if item and item.strip()]
+
+
 def _normalize_url(value: Any) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValidationError("repoUrl is required")
@@ -86,6 +98,52 @@ def _normalize_url(value: Any) -> str:
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValidationError("repoUrl must be a valid URL")
     return url
+
+
+def _normalize_target_branches(value: Any) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, list):
+        raise ValidationError("targetBranches must be an array")
+    branches: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, str):
+            raise ValidationError("targetBranches must contain string values")
+        branch = item.strip()
+        if not branch:
+            raise ValidationError("targetBranches cannot contain empty values")
+        if len(branch) > MAX_TARGET_BRANCH_LENGTH:
+            raise ValidationError(f"targetBranches item exceeds {MAX_TARGET_BRANCH_LENGTH} characters")
+        normalized_key = branch.lower()
+        if normalized_key in seen:
+            raise ValidationError("targetBranches contains duplicate values")
+        seen.add(normalized_key)
+        branches.append(branch)
+    return ",".join(branches)
+
+
+def _normalize_file_exclude_patterns(value: Any) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, list):
+        raise ValidationError("fileExcludePatterns must be an array")
+    rows: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ValidationError("fileExcludePatterns must contain string values")
+        pattern = item.strip()
+        if not pattern:
+            continue
+        try:
+            re.compile(pattern)
+        except re.error as exc:  # noqa: PERF203
+            raise ValidationError(f"invalid fileExcludePatterns regex: {pattern}") from exc
+        rows.append(pattern)
+    value_text = "\n".join(rows)
+    if len(value_text) > MAX_FILE_EXCLUDE_PATTERNS_LENGTH:
+        raise ValidationError(f"fileExcludePatterns exceeds {MAX_FILE_EXCLUDE_PATTERNS_LENGTH} characters")
+    return value_text
 
 
 def _normalize_int_list(value: Any, field: str) -> list[int]:
@@ -159,21 +217,80 @@ def _serialize_project(project: Project) -> dict[str, Any]:
         "name": project.name,
         "description": project.description or "",
         "repoUrl": project.repo_url,
+        "targetBranches": _split_csv_text(project.target_branches or ""),
+        "fileExcludePatterns": _split_multiline_text(project.file_exclude_patterns or ""),
         "repoProvider": project.repo_provider,
         "updatedAt": project.updated_at.isoformat() + "Z",
     }
 
 
-def _serialize_project_pr(item: ProjectPR) -> dict[str, Any]:
+def _serialize_project_pr(item: PullRequest, task_status: str | None = None) -> dict[str, Any]:
+    allowed_statuses = {
+        ReviewTaskStatus.WAITING,
+        ReviewTaskStatus.RUNNING,
+        ReviewTaskStatus.SUCCESS,
+        ReviewTaskStatus.FAILED,
+    }
+    candidate = (task_status or item.status or "").strip().upper()
+    resolved_status = candidate if candidate in allowed_statuses else ReviewTaskStatus.WAITING
     return {
         "id": item.id,
-        "externalPrId": item.external_pr_id,
+        "externalPrId": item.pr_iid,
         "title": item.title,
-        "description": item.description or "",
-        "status": item.status,
-        "url": item.url,
+        "description": str((item.connector_payload_json or {}).get("description") or ""),
+        "status": resolved_status,
+        "url": item.web_url,
+        "isRunning": resolved_status == ReviewTaskStatus.RUNNING,
         "updatedAt": item.updated_at.isoformat() + "Z",
     }
+
+
+def _serialize_project_issue(
+    issue: ReviewIssue,
+    pr: PullRequest,
+    category_name: str | None,
+    severity_name: str | None,
+    category_color: str | None,
+    severity_color: str | None,
+) -> dict[str, Any]:
+    return {
+        "id": issue.id,
+        "prId": pr.id,
+        "prTitle": pr.title,
+        "prUrl": pr.web_url,
+        "filename": issue.filename,
+        "startLine": issue.start_line,
+        "endLine": issue.end_line,
+        "categoryId": issue.category_id,
+        "categoryName": category_name or str(issue.category_id),
+        "categoryColor": category_color or "#7D8599",
+        "severityId": issue.severity_id,
+        "severityName": severity_name or str(issue.severity_id),
+        "severityColor": severity_color or "#7D8599",
+        "description": issue.description,
+        "suggestion": issue.suggestion,
+        "updatedAt": issue.updated_at.isoformat() + "Z",
+    }
+
+
+def _latest_task_status_by_pr_ids(pr_ids: list[int]) -> dict[int, str]:
+    if not pr_ids:
+        return {}
+    latest_task_subquery = (
+        db.session.query(
+            ReviewTask.pr_id.label("pr_id"),
+            func.max(ReviewTask.id).label("max_task_id"),
+        )
+        .filter(ReviewTask.pr_id.in_(pr_ids))
+        .group_by(ReviewTask.pr_id)
+        .subquery()
+    )
+    task_rows = (
+        db.session.query(ReviewTask.pr_id, ReviewTask.status)
+        .join(latest_task_subquery, ReviewTask.id == latest_task_subquery.c.max_task_id)
+        .all()
+    )
+    return {row.pr_id: row.status for row in task_rows}
 
 
 def _require_project(project_id: int) -> Project:
@@ -372,6 +489,8 @@ class ProjectService:
         name = _normalize_name(payload.get("name"), "name", min_len=1, max_len=100)
         repo_url = _normalize_url(payload.get("repoUrl"))
         description = _normalize_optional_text(payload.get("description"), "description")
+        target_branches = _normalize_target_branches(payload.get("targetBranches", []))
+        file_exclude_patterns = _normalize_file_exclude_patterns(payload.get("fileExcludePatterns", []))
         tag_names = _normalize_tag_names(payload.get("tagNames", []))
         rule_ids = _normalize_int_list(payload.get("ruleIds", []), "ruleIds")
         issue_prompts = _normalize_prompt_items(
@@ -389,6 +508,8 @@ class ProjectService:
             "name": name,
             "repoUrl": repo_url,
             "description": description,
+            "targetBranches": target_branches,
+            "fileExcludePatterns": file_exclude_patterns,
             "tagNames": tag_names,
             "ruleIds": rule_ids,
             "issueCategoryPrompts": issue_prompts,
@@ -404,6 +525,8 @@ class ProjectService:
             name=normalized["name"],
             description=normalized["description"],
             repo_url=normalized["repoUrl"],
+            target_branches=normalized["targetBranches"],
+            file_exclude_patterns=normalized["fileExcludePatterns"],
             repo_provider="GITLAB",
         )
         db.session.add(project)
@@ -428,6 +551,8 @@ class ProjectService:
         project.name = normalized["name"]
         project.description = normalized["description"]
         project.repo_url = normalized["repoUrl"]
+        project.target_branches = normalized["targetBranches"]
+        project.file_exclude_patterns = normalized["fileExcludePatterns"]
         project.repo_provider = "GITLAB"
 
         _replace_relations(
@@ -449,7 +574,7 @@ class ProjectService:
     @staticmethod
     def soft_delete(project_id: int) -> None:
         project = _require_project(project_id)
-        project.deleted_at = datetime.utcnow()
+        project.deleted_at = datetime.now()
         db.session.commit()
 
     @staticmethod
@@ -486,16 +611,26 @@ class ProjectService:
             )
 
             reviewed_pr_count = (
-                db.session.query(func.count(ProjectPR.id))
-                .filter(ProjectPR.project_id == project.id)
+                db.session.query(func.count(PullRequest.id))
+                .filter(PullRequest.project_id == project.id)
                 .scalar()
                 or 0
             )
-            latest_pr = (
-                ProjectPR.query.filter(ProjectPR.project_id == project.id)
-                .order_by(ProjectPR.updated_at.desc())
-                .first()
+            recent_pr_rows = (
+                PullRequest.query.filter(PullRequest.project_id == project.id)
+                .order_by(PullRequest.created_at.desc())
+                .limit(20)
+                .all()
             )
+            status_map = _latest_task_status_by_pr_ids([row.id for row in recent_pr_rows])
+            recent_prs = [_serialize_project_pr(row, status_map.get(row.id)) for row in recent_pr_rows]
+            running_count = sum(
+                1 for row in recent_prs if row["status"] == ReviewTaskStatus.RUNNING
+            )
+            if running_count > 1:
+                recent_prs = recent_prs[:3]
+            else:
+                recent_prs = recent_prs[:1]
 
             items.append(
                 {
@@ -505,7 +640,8 @@ class ProjectService:
                     "repoUrl": project.repo_url,
                     "tags": [{"id": tag.id, "name": tag.name} for tag in tag_rows],
                     "reviewedPrCount": reviewed_pr_count,
-                    "latestReviewedPr": _serialize_project_pr(latest_pr) if latest_pr else None,
+                    "latestReviewedPr": recent_prs[0] if recent_prs else None,
+                    "latestReviewedPrs": recent_prs,
                     "updatedAt": project.updated_at.isoformat() + "Z",
                 }
             )
@@ -515,12 +651,80 @@ class ProjectService:
 
 class ProjectPrService:
     @staticmethod
-    def list_project_prs(project_id: int, page: int, page_size: int) -> dict[str, Any]:
+    def list_project_prs(
+        project_id: int,
+        page: int,
+        page_size: int,
+        status: str = "",
+        keyword: str = "",
+    ) -> dict[str, Any]:
         _require_project(project_id)
-        q = ProjectPR.query.filter(ProjectPR.project_id == project_id)
+        rows = (
+            PullRequest.query.filter(PullRequest.project_id == project_id)
+            .order_by(PullRequest.updated_at.desc(), PullRequest.id.desc())
+            .all()
+        )
+        status_map = _latest_task_status_by_pr_ids([row.id for row in rows])
+        keyword_needle = keyword.strip().lower()
+        status_filter = status.strip().upper()
+        filtered: list[dict[str, Any]] = []
+        for row in rows:
+            item = _serialize_project_pr(row, status_map.get(row.id))
+            if status_filter and item["status"] != status_filter:
+                continue
+            if keyword_needle:
+                title = item["title"].lower()
+                description = item["description"].lower()
+                if keyword_needle not in title and keyword_needle not in description:
+                    continue
+            filtered.append(item)
+
+        total = len(filtered)
+        start = (page - 1) * page_size
+        end = start + page_size
+
+        return {
+            "page": page,
+            "pageSize": page_size,
+            "total": total,
+            "items": filtered[start:end],
+        }
+
+
+class ProjectIssueService:
+    @staticmethod
+    def list_project_issues(
+        project_id: int,
+        page: int,
+        page_size: int,
+        pr_id: int | None = None,
+        category_id: int | None = None,
+        severity_id: int | None = None,
+    ) -> dict[str, Any]:
+        _require_project(project_id)
+        q = (
+            db.session.query(
+                ReviewIssue,
+                PullRequest,
+                IssueCategory.name.label("category_name"),
+                IssueCategory.color.label("category_color"),
+                SeverityLevel.name.label("severity_name"),
+                SeverityLevel.color.label("severity_color"),
+            )
+            .join(PullRequest, PullRequest.id == ReviewIssue.pr_id)
+            .outerjoin(IssueCategory, IssueCategory.id == ReviewIssue.category_id)
+            .outerjoin(SeverityLevel, SeverityLevel.id == ReviewIssue.severity_id)
+            .filter(PullRequest.project_id == project_id)
+        )
+        if pr_id is not None:
+            q = q.filter(ReviewIssue.pr_id == pr_id)
+        if category_id is not None:
+            q = q.filter(ReviewIssue.category_id == category_id)
+        if severity_id is not None:
+            q = q.filter(ReviewIssue.severity_id == severity_id)
         total = q.count()
         rows = (
-            q.order_by(ProjectPR.updated_at.desc())
+            q.order_by(ReviewIssue.updated_at.desc(), ReviewIssue.id.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
             .all()
@@ -529,7 +733,17 @@ class ProjectPrService:
             "page": page,
             "pageSize": page_size,
             "total": total,
-            "items": [_serialize_project_pr(item) for item in rows],
+            "items": [
+                _serialize_project_issue(
+                    issue,
+                    pr,
+                    category_name,
+                    severity_name,
+                    category_color,
+                    severity_color,
+                )
+                for issue, pr, category_name, category_color, severity_name, severity_color in rows
+            ],
         }
 
 
@@ -581,3 +795,27 @@ def parse_tag_ids(raw_tag_ids: str | None) -> list[int]:
     if len(result) != len(set(result)):
         raise BadRequestError("tagIds contains duplicate values", code="INVALID_TAG_IDS")
     return result
+
+
+def parse_optional_int(raw_value: str | None, field: str) -> int | None:
+    if raw_value is None or str(raw_value).strip() == "":
+        return None
+    try:
+        return int(raw_value)
+    except ValueError as exc:
+        raise BadRequestError(f"{field} must be an integer", code="BAD_REQUEST") from exc
+
+
+def parse_review_status(raw_status: str | None) -> str:
+    if not raw_status or not raw_status.strip():
+        return ""
+    status = raw_status.strip().upper()
+    allowed = {
+        ReviewTaskStatus.WAITING,
+        ReviewTaskStatus.RUNNING,
+        ReviewTaskStatus.SUCCESS,
+        ReviewTaskStatus.FAILED,
+    }
+    if status not in allowed:
+        raise BadRequestError("invalid status", code="BAD_REQUEST")
+    return status

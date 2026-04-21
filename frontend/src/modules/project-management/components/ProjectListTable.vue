@@ -24,24 +24,36 @@
           </a-space>
         </template>
       </a-table-column>
-      <a-table-column title="已Review PR" key="reviewedPrCount" width="120">
+      <a-table-column title="PR数量" key="reviewedPrCount" width="120">
         <template #default="{ record }">
-          <a class="link-cell" @click.prevent="emit('detailPr', record.id)">{{ record.reviewedPrCount }}</a>
+          <a class="link-cell" @click.prevent="emit('openPr', record.id)">{{ record.reviewedPrCount }}</a>
         </template>
       </a-table-column>
-      <a-table-column title="最近 PR" key="latestReviewedPr" width="230">
+      <a-table-column title="最近 PR" key="latestReviewedPrs" width="320">
         <template #default="{ record }">
-          <a v-if="record.latestReviewedPr" class="link-cell" @click.prevent="emit('detailPr', record.id)">
-            {{ record.latestReviewedPr.title }}
-          </a>
+          <a-space v-if="record.latestReviewedPrs?.length" direction="vertical" :size="4">
+            <a
+              v-for="item in record.latestReviewedPrs"
+              :key="item.id"
+              class="link-cell"
+              @click.prevent="emit('openPr', record.id)"
+            >
+              <a-tag :color="statusMeta(item.status).color" class="status-tag status-tag-before">
+                <span v-if="statusMeta(item.status).loading">⏳ </span>{{ statusMeta(item.status).label }}
+              </a-tag>
+              {{ item.title }}
+            </a>
+          </a-space>
           <span v-else>-</span>
         </template>
       </a-table-column>
-      <a-table-column title="操作" key="actions" width="210">
+      <a-table-column title="操作" key="actions" width="290">
         <template #default="{ record }">
           <a-space>
             <a-button size="small" @click="emit('detail', record.id)">详情</a-button>
             <a-button size="small" @click="emit('edit', record.id)">编辑</a-button>
+            <a-button size="small" @click="emit('openPr', record.id)">PR列表</a-button>
+            <a-button size="small" @click="emit('openIssue', record.id)">Issue列表</a-button>
             <a-popconfirm title="确认软删除该项目吗？" @confirm="emit('delete', record.id)">
               <a-button size="small" danger>删除</a-button>
             </a-popconfirm>
@@ -65,6 +77,7 @@
 
 <script setup lang="ts">
 import type { ProjectListItem } from "../api/projectManagementApi";
+import { REVIEW_STATUS_META, type ReviewStatus } from "../constants/reviewStatus";
 
 defineProps<{
   items: ProjectListItem[];
@@ -76,11 +89,17 @@ defineProps<{
 
 const emit = defineEmits<{
   detail: [projectId: number];
-  detailPr: [projectId: number];
+  openPr: [projectId: number];
+  openIssue: [projectId: number];
   edit: [projectId: number];
   delete: [projectId: number];
   pageChange: [page: number, pageSize: number];
 }>();
+
+const statusMeta = (status: string) => {
+  const key = (status || "").toUpperCase() as ReviewStatus;
+  return REVIEW_STATUS_META[key] || REVIEW_STATUS_META.WAITING;
+};
 
 const onPageChange = (nextPage: number, nextPageSize: number) => {
   emit("pageChange", nextPage, nextPageSize);
@@ -101,6 +120,15 @@ const onPageChange = (nextPage: number, nextPageSize: number) => {
 
 .link-cell {
   cursor: pointer;
+}
+
+.status-tag {
+  margin-left: 6px;
+}
+
+.status-tag-before {
+  margin-left: 0;
+  margin-right: 6px;
 }
 
 .pager {

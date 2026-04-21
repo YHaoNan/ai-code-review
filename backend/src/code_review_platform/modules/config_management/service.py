@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import func, or_
 
 from ...extensions import db
+from ..project_management.models import ProjectRule
 from .models import (
     IssueCategory,
     OtherConfig,
@@ -69,12 +70,19 @@ def _serialize_severity(item: SeverityLevel) -> dict[str, Any]:
 
 
 def _rule_reference_count(rule_id: int) -> int:
-    return (
+    cfg_ref_count = (
         db.session.query(func.count(RuleReference.id))
         .filter(RuleReference.rule_id == rule_id)
         .scalar()
         or 0
     )
+    project_ref_count = (
+        db.session.query(func.count(ProjectRule.id))
+        .filter(ProjectRule.rule_id == rule_id)
+        .scalar()
+        or 0
+    )
+    return int(cfg_ref_count) + int(project_ref_count)
 
 
 def _serialize_rule(item: Rule, tags: list[str] | None = None) -> dict[str, Any]:

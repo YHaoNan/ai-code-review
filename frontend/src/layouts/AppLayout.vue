@@ -9,11 +9,14 @@
         </div>
       </div>
       <a-menu mode="inline" theme="light" :selected-keys="[selectedKey]">
+        <a-menu-item key="/global-config/config-management" @click="goConfig">
+          配置管理
+        </a-menu-item>
         <a-menu-item key="/project-management" @click="goProject">
           项目管理
         </a-menu-item>
-        <a-menu-item key="/global-config/config-management" @click="goConfig">
-          配置管理
+        <a-menu-item key="/admin/overview" @click="goOverview">
+          管理视图
         </a-menu-item>
       </a-menu>
     </a-layout-sider>
@@ -33,6 +36,7 @@ const route = useRoute();
 const router = useRouter();
 
 const selectedKey = computed(() => route.path);
+const goOverview = () => router.push("/admin/overview");
 const goProject = () => router.push("/project-management");
 const goConfig = () => router.push("/global-config/config-management");
 </script>
